@@ -95,17 +95,29 @@ function handleApiError(error) {
   return false; // Don't switch for other errors
 }
 
-// Cambridge Dictionary scraping functions
+// Cambridge Dictionary scraping functions (Porting from Python get_word_info)
 async function scrapeCambridgeDictionary(word) {
   const url = `https://dictionary.cambridge.org/dictionary/english/${word.toLowerCase()}`;
   
   try {
+    // Enhanced headers to avoid 403/429 errors (matching Python session headers)
     const response = await axios.get(url, {
       timeout: 10000,
+      maxRedirects: 5,
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-        'Accept-Language': 'en-US,en;q=0.9'
+        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8',
+        'Accept-Language': 'en-US,en;q=0.9',
+        'Accept-Encoding': 'gzip, deflate, br',
+        'Connection': 'keep-alive',
+        'Upgrade-Insecure-Requests': '1',
+        'Sec-Fetch-Dest': 'document',
+        'Sec-Fetch-Mode': 'navigate',
+        'Sec-Fetch-Site': 'none',
+        'Cache-Control': 'max-age=0'
+      },
+      validateStatus: function (status) {
+        return status >= 200 && status < 400; // Accept redirects
       }
     });
     
@@ -142,22 +154,104 @@ async function scrapeCambridgeDictionary(word) {
       phonetics.us = usDiv.first().text().trim();
     }
     
-    // Get audio URLs
+    // Get audio URLs (Improved logic - matching Python exactly)
     const audioUrls = {
       uk: '',
       us: ''
     };
     
+    // Method 1: Find all audio sources (matching Python logic exactly)
+    // Python: soup.find('source', {'type': 'audio/mpeg', 'src': lambda x: x and 'uk' in x.lower()})
     $('source[type="audio/mpeg"]').each((i, elem) => {
       const src = $(elem).attr('src');
       if (src) {
-        if (src.toLowerCase().includes('uk')) {
-          audioUrls.uk = 'https://dictionary.cambridge.org' + src;
-        } else if (src.toLowerCase().includes('us')) {
-          audioUrls.us = 'https://dictionary.cambridge.org' + src;
+        const srcLower = src.toLowerCase();
+        // Check for UK audio
+        if (srcLower.includes('uk') && !audioUrls.uk) {
+          // Handle relative URLs
+          if (src.startsWith('http')) {
+            audioUrls.uk = src;
+          } else if (src.startsWith('//')) {
+            audioUrls.uk = 'https:' + src;
+          } else {
+            audioUrls.uk = 'https://dictionary.cambridge.org' + (src.startsWith('/') ? src : '/' + src);
+          }
+          console.log('[Dictionary] Found UK audio:', audioUrls.uk);
+        }
+        // Check for US audio
+        if (srcLower.includes('us') && !audioUrls.us) {
+          if (src.startsWith('http')) {
+            audioUrls.us = src;
+          } else if (src.startsWith('//')) {
+            audioUrls.us = 'https:' + src;
+          } else {
+            audioUrls.us = 'https://dictionary.cambridge.org' + (src.startsWith('/') ? src : '/' + src);
+          }
+          console.log('[Dictionary] Found US audio:', audioUrls.us);
         }
       }
     });
+    
+    // Method 2: Try finding in UK/US specific sections
+    if (!audioUrls.uk) {
+      const ukSection = pronSection.find('.uk');
+      if (ukSection.length) {
+        const ukSource = ukSection.find('source[type="audio/mpeg"]').first();
+        if (ukSource.length) {
+          const src = ukSource.attr('src');
+          if (src) {
+            audioUrls.uk = src.startsWith('http') ? src : 'https://dictionary.cambridge.org' + (src.startsWith('/') ? src : '/' + src);
+            console.log('[Dictionary] Found UK audio (method 2):', audioUrls.uk);
+          }
+        }
+      }
+    }
+    
+    if (!audioUrls.us) {
+      const usSection = pronSection.find('.us');
+      if (usSection.length) {
+        const usSource = usSection.find('source[type="audio/mpeg"]').first();
+        if (usSource.length) {
+          const src = usSource.attr('src');
+          if (src) {
+            audioUrls.us = src.startsWith('http') ? src : 'https://dictionary.cambridge.org' + (src.startsWith('/') ? src : '/' + src);
+            console.log('[Dictionary] Found US audio (method 2):', audioUrls.us);
+          }
+        }
+      }
+    }
+    
+    // Method 3: Try finding in audio elements
+    if (!audioUrls.uk || !audioUrls.us) {
+      $('audio').each((i, audioElem) => {
+        const $audio = $(audioElem);
+        const sources = $audio.find('source[type="audio/mpeg"]');
+        sources.each((j, sourceElem) => {
+          const src = $(sourceElem).attr('src');
+          if (src) {
+            const srcLower = src.toLowerCase();
+            if (srcLower.includes('uk') && !audioUrls.uk) {
+              audioUrls.uk = src.startsWith('http') ? src : 'https://dictionary.cambridge.org' + (src.startsWith('/') ? src : '/' + src);
+              console.log('[Dictionary] Found UK audio (method 3):', audioUrls.uk);
+            }
+            if (srcLower.includes('us') && !audioUrls.us) {
+              audioUrls.us = src.startsWith('http') ? src : 'https://dictionary.cambridge.org' + (src.startsWith('/') ? src : '/' + src);
+              console.log('[Dictionary] Found US audio (method 3):', audioUrls.us);
+            }
+          }
+        });
+      });
+    }
+    
+    // Debug: Log all audio sources found
+    const allSources = $('source[type="audio/mpeg"]');
+    console.log(`[Dictionary] Total audio sources found: ${allSources.length}`);
+    allSources.each((i, elem) => {
+      const src = $(elem).attr('src');
+      console.log(`[Dictionary] Audio source ${i + 1}:`, src);
+    });
+    
+    console.log('[Dictionary] Final audio URLs:', { uk: audioUrls.uk || 'NOT FOUND', us: audioUrls.us || 'NOT FOUND' });
     
     // Get definitions
     const definitions = [];

@@ -1,7 +1,7 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import './DictionaryPage.css';
 import { useAppContext } from '../context/AppContext';
-import { Folder, VocabularySet } from '../types';
+import { Folder, VocabularySet, Flashcard } from '../types';
 
 interface DictionaryDefinition {
   pos: string;
@@ -33,25 +33,38 @@ const DictionaryPage: React.FC = () => {
   const [aiTranslation, setAITranslation] = useState<AITranslationResult | null>(null);
   const [aiLoading, setAILoading] = useState(false);
   const [showAddToFlashcard, setShowAddToFlashcard] = useState(false);
+  const [suggestions, setSuggestions] = useState<string[]>([]);
+  const [showSuggestions, setShowSuggestions] = useState(false);
+  const [selectedSuggestionIndex, setSelectedSuggestionIndex] = useState(-1);
+  const [commonWords, setCommonWords] = useState<string[]>([]);
+  const [searchHistory, setSearchHistory] = useState<string[]>([]);
   
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const suggestionsRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
   const { state, dispatch } = useAppContext();
   const folders: Folder[] = state.folders;
   const sets: VocabularySet[] = state.vocabularySets;
+  const flashcards: Flashcard[] = state.flashcards;
 
   const handleSearch = async (e: React.FormEvent) => {
     e.preventDefault();
     
     if (!searchWord.trim()) return;
     
+    const word = searchWord.trim();
+    setShowSuggestions(false);
     setLoading(true);
     setError('');
     setResult(null);
     setAITranslation(null);
     setAIContext('');
     
+    // Save to history
+    saveToHistory(word);
+    
     try {
-      const response = await window.electronAPI.searchDictionary(searchWord.trim());
+      const response = await window.electronAPI.searchDictionary(word);
       
       if (response.success && response.data) {
         setResult(response.data);
@@ -65,19 +78,52 @@ const DictionaryPage: React.FC = () => {
     }
   };
 
-  const playAudio = (audioUrl: string) => {
-    if (!audioUrl) return;
-    
-    if (audioRef.current) {
-      audioRef.current.pause();
+  const playAudio = async (audioUrl: string) => {
+    if (!audioUrl) {
+      console.warn('[Audio] No audio URL provided');
+      return;
     }
     
-    const audio = new Audio(audioUrl);
-    audioRef.current = audio;
-    
-    audio.play().catch(err => {
-      console.error('Audio playback failed:', err);
-    });
+    try {
+      // Stop any currently playing audio
+      if (audioRef.current) {
+        audioRef.current.pause();
+        audioRef.current.currentTime = 0;
+      }
+      
+      // Create new audio element
+      const audio = new Audio(audioUrl);
+      audioRef.current = audio;
+      
+      // Set up error handling
+      audio.onerror = (e) => {
+        console.error('[Audio] Playback error:', e);
+        alert('Không thể phát audio. Vui lòng kiểm tra kết nối mạng.');
+      };
+      
+      audio.onloadstart = () => {
+        console.log('[Audio] Loading:', audioUrl);
+      };
+      
+      audio.oncanplay = () => {
+        console.log('[Audio] Ready to play');
+      };
+      
+      // Play audio
+      await audio.play();
+      console.log('[Audio] Playing:', audioUrl);
+      
+    } catch (err: any) {
+      console.error('[Audio] Failed to play:', err);
+      // Check if it's a CORS or network error
+      if (err.name === 'NotAllowedError') {
+        alert('Trình duyệt đã chặn phát audio. Vui lòng cho phép autoplay.');
+      } else if (err.name === 'NotSupportedError') {
+        alert('Định dạng audio không được hỗ trợ.');
+      } else {
+        alert('Không thể phát audio. Vui lòng thử lại.');
+      }
+    }
   };
 
   const handleAITranslate = async () => {
@@ -102,7 +148,171 @@ const DictionaryPage: React.FC = () => {
     }
   };
 
+  const [selectedDefinition, setSelectedDefinition] = useState<{def: DictionaryDefinition, idx: number} | null>(null);
+
+  // Load common words on mount
+  useEffect(() => {
+    fetch('/common_words.txt')
+      .then(res => res.text())
+      .then(text => {
+        const words = text.split('\n')
+          .map(line => line.trim().toLowerCase())
+          .filter(word => word.length > 0)
+          .sort();
+        setCommonWords(words);
+        console.log(`[Autocomplete] Loaded ${words.length} common words`);
+      })
+      .catch(err => {
+        console.warn('[Autocomplete] Failed to load common_words.txt:', err);
+        setCommonWords([]);
+      });
+  }, []);
+
+  // Load search history from localStorage
+  useEffect(() => {
+    const history = localStorage.getItem('dictionary_search_history');
+    if (history) {
+      try {
+        const parsed = JSON.parse(history) as string[];
+        setSearchHistory(parsed);
+      } catch (e) {
+        console.warn('[Autocomplete] Failed to parse search history');
+      }
+    }
+  }, []);
+
+  // Save search to history
+  const saveToHistory = (word: string) => {
+    const wordLower = word.toLowerCase().trim();
+    if (wordLower.length < 2) return;
+    
+    const updated = [wordLower, ...searchHistory.filter(w => w !== wordLower)].slice(0, 50);
+    setSearchHistory(updated);
+    localStorage.setItem('dictionary_search_history', JSON.stringify(updated));
+  };
+
+  // Get suggestions (matching Python logic)
+  const getSuggestions = (text: string): string[] => {
+    if (text.length < 2) return [];
+    
+    const textLower = text.toLowerCase();
+    const suggestions: string[] = [];
+    
+    // 1. From flashcards (vocabulary) - highest priority
+    flashcards.forEach(card => {
+      const term = card.term.toLowerCase();
+      if (term.startsWith(textLower) && !suggestions.includes(term)) {
+        suggestions.push(term);
+      }
+    });
+    
+    // 2. From search history
+    searchHistory.forEach(word => {
+      if (word.startsWith(textLower) && !suggestions.includes(word)) {
+        suggestions.push(word);
+      }
+    });
+    
+    // 3. From common words (binary search for speed)
+    if (commonWords.length > 0) {
+      // Binary search to find starting position
+      let left = 0;
+      let right = commonWords.length;
+      while (left < right) {
+        const mid = Math.floor((left + right) / 2);
+        if (commonWords[mid] < textLower) {
+          left = mid + 1;
+        } else {
+          right = mid;
+        }
+      }
+      
+      // Get up to 50 words to check
+      for (let i = left; i < Math.min(left + 50, commonWords.length); i++) {
+        const word = commonWords[i];
+        if (word.startsWith(textLower)) {
+          if (!suggestions.includes(word)) {
+            suggestions.push(word);
+          }
+        } else {
+          break; // No more matches
+        }
+      }
+    }
+    
+    // Limit to 10, sort alphabetically
+    return Array.from(new Set(suggestions)).sort().slice(0, 10);
+  };
+
+  // Handle input change with suggestions
+  const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const value = e.target.value;
+    setSearchWord(value);
+    
+    if (value.length >= 2) {
+      const suggs = getSuggestions(value);
+      setSuggestions(suggs);
+      setShowSuggestions(suggs.length > 0);
+      setSelectedSuggestionIndex(-1);
+    } else {
+      setShowSuggestions(false);
+      setSuggestions([]);
+    }
+  };
+
+  // Handle keyboard navigation
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (!showSuggestions || suggestions.length === 0) {
+      if (e.key === 'Enter') {
+        handleSearch(e);
+      }
+      return;
+    }
+    
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setSelectedSuggestionIndex(prev => 
+        prev < suggestions.length - 1 ? prev + 1 : prev
+      );
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setSelectedSuggestionIndex(prev => prev > 0 ? prev - 1 : -1);
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      if (selectedSuggestionIndex >= 0 && selectedSuggestionIndex < suggestions.length) {
+        const selected = suggestions[selectedSuggestionIndex];
+        setSearchWord(selected);
+        setShowSuggestions(false);
+        // Auto search
+        setTimeout(() => {
+          handleSearch(e);
+        }, 100);
+      } else {
+        handleSearch(e);
+      }
+    } else if (e.key === 'Escape') {
+      setShowSuggestions(false);
+    }
+  };
+
+  // Handle suggestion click
+  const handleSuggestionClick = (suggestion: string) => {
+    setSearchWord(suggestion);
+    setShowSuggestions(false);
+    // Auto search
+    setTimeout(() => {
+      const fakeEvent = { preventDefault: () => {} } as React.FormEvent;
+      handleSearch(fakeEvent);
+    }, 100);
+  };
+
   const handleAddToFlashcard = () => {
+    setSelectedDefinition(null); // Use main result
+    setShowAddToFlashcard(true);
+  };
+
+  const handleAddDefinitionToFlashcard = (def: DictionaryDefinition, idx: number) => {
+    setSelectedDefinition({ def, idx });
     setShowAddToFlashcard(true);
   };
 
@@ -110,10 +320,29 @@ const DictionaryPage: React.FC = () => {
     if (!result) return;
     
     // Tạo flashcard từ dữ liệu dictionary
-    const term = result.word;
-    const definition = aiTranslation 
-      ? `${aiTranslation.vi_meaning}\n\nExample: ${aiTranslation.example_en}`
-      : `${result.word_meaning_vi}\n\n${result.definitions[0]?.definition || ''}`;
+    let term = result.word;
+    let definition = '';
+    
+    if (selectedDefinition) {
+      // Use selected definition
+      const def = selectedDefinition.def;
+      term = result.word;
+      definition = `${def.pos ? `[${def.pos}] ` : ''}${def.definition}`;
+      if (def.examples.length > 0) {
+        definition += `\n\nExample: ${def.examples[0]}`;
+      }
+      if (aiTranslation) {
+        definition = `${aiTranslation.vi_meaning}\n\n${definition}`;
+      } else if (result.word_meaning_vi) {
+        definition = `${result.word_meaning_vi}\n\n${definition}`;
+      }
+    } else {
+      // Use main result
+      term = result.word;
+      definition = aiTranslation 
+        ? `${aiTranslation.vi_meaning}\n\nExample: ${aiTranslation.example_en}`
+        : `${result.word_meaning_vi}\n\n${result.definitions[0]?.definition || ''}`;
+    }
     
     dispatch({
       type: 'IMPORT_FLASHCARDS',
@@ -124,6 +353,7 @@ const DictionaryPage: React.FC = () => {
     });
     
     setShowAddToFlashcard(false);
+    setSelectedDefinition(null);
     alert('✅ Added to flashcard successfully!');
   };
 
@@ -136,14 +366,41 @@ const DictionaryPage: React.FC = () => {
 
       <div className="search-container">
         <form onSubmit={handleSearch} className="search-form">
-          <input
-            type="text"
-            value={searchWord}
-            onChange={(e) => setSearchWord(e.target.value)}
-            placeholder="Search for a word..."
-            className="search-input"
-            autoFocus
-          />
+          <div className="search-input-wrapper">
+            <input
+              ref={inputRef}
+              type="text"
+              value={searchWord}
+              onChange={handleInputChange}
+              onKeyDown={handleKeyDown}
+              onFocus={() => {
+                if (suggestions.length > 0) {
+                  setShowSuggestions(true);
+                }
+              }}
+              onBlur={() => {
+                // Delay to allow click on suggestions
+                setTimeout(() => setShowSuggestions(false), 200);
+              }}
+              placeholder="Search for a word..."
+              className="search-input"
+              autoFocus
+            />
+            {showSuggestions && suggestions.length > 0 && (
+              <div ref={suggestionsRef} className="suggestions-dropdown">
+                {suggestions.map((suggestion, idx) => (
+                  <div
+                    key={idx}
+                    className={`suggestion-item ${selectedSuggestionIndex === idx ? 'selected' : ''}`}
+                    onClick={() => handleSuggestionClick(suggestion)}
+                    onMouseEnter={() => setSelectedSuggestionIndex(idx)}
+                  >
+                    {suggestion}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
           <button type="submit" className="search-button" disabled={loading}>
             {loading ? '⏳' : '🔍'}
           </button>
@@ -182,12 +439,21 @@ const DictionaryPage: React.FC = () => {
                 <span className="phonetic-label">UK</span>
                 <button
                   className="audio-button"
-                  onClick={() => playAudio(result.audio_uk)}
+                  onClick={() => {
+                    console.log('[UI] Playing UK audio:', result.audio_uk);
+                    playAudio(result.audio_uk);
+                  }}
                   disabled={!result.audio_uk}
+                  title={result.audio_uk ? `Play UK pronunciation: ${result.audio_uk}` : 'No audio available'}
                 >
                   🔊
                 </button>
                 <span className="phonetic-ipa">/{result.phonetic_uk}/</span>
+                {result.audio_uk && (
+                  <span className="audio-status" style={{ fontSize: '0.8rem', color: 'var(--text-tertiary)', marginLeft: '8px' }}>
+                    ✓
+                  </span>
+                )}
               </div>
             )}
             
@@ -196,12 +462,34 @@ const DictionaryPage: React.FC = () => {
                 <span className="phonetic-label">US</span>
                 <button
                   className="audio-button"
-                  onClick={() => playAudio(result.audio_us)}
+                  onClick={() => {
+                    console.log('[UI] Playing US audio:', result.audio_us);
+                    playAudio(result.audio_us);
+                  }}
                   disabled={!result.audio_us}
+                  title={result.audio_us ? `Play US pronunciation: ${result.audio_us}` : 'No audio available'}
                 >
                   🔊
                 </button>
                 <span className="phonetic-ipa">/{result.phonetic_us}/</span>
+                {result.audio_us && (
+                  <span className="audio-status" style={{ fontSize: '0.8rem', color: 'var(--text-tertiary)', marginLeft: '8px' }}>
+                    ✓
+                  </span>
+                )}
+              </div>
+            )}
+            
+            {!result.audio_uk && !result.audio_us && (
+              <div style={{ 
+                padding: '1rem', 
+                background: 'rgba(255, 193, 7, 0.1)', 
+                borderRadius: '10px',
+                color: 'var(--text-tertiary)',
+                fontSize: '0.9rem',
+                marginTop: '1rem'
+              }}>
+                ⚠️ Audio không khả dụng cho từ này
               </div>
             )}
           </div>
@@ -241,7 +529,16 @@ const DictionaryPage: React.FC = () => {
             <h3 className="section-title">📚 Definitions</h3>
             {result.definitions.map((def, idx) => (
               <div key={idx} className="definition-item">
-                {def.pos && <span className="pos-tag">{def.pos}</span>}
+                <div className="definition-header">
+                  {def.pos && <span className="pos-tag">{def.pos}</span>}
+                  <button
+                    className="add-to-set-btn"
+                    onClick={() => handleAddDefinitionToFlashcard(def, idx)}
+                    title="Add this definition to Flashcard"
+                  >
+                    ➕ Add to Set
+                  </button>
+                </div>
                 <p className="definition-text">{def.definition}</p>
                 {def.examples.length > 0 && (
                   <div className="examples">
@@ -280,10 +577,13 @@ const DictionaryPage: React.FC = () => {
                 <div className="preview-section">
                   <label>Back:</label>
                   <div className="preview-card">
-                    {aiTranslation 
-                      ? `${aiTranslation.vi_meaning}\n\nExample: ${aiTranslation.example_en}`
-                      : `${result.word_meaning_vi}\n\n${result.definitions[0]?.definition || ''}`
-                    }
+                    {selectedDefinition ? (
+                      `${selectedDefinition.def.pos ? `[${selectedDefinition.def.pos}] ` : ''}${selectedDefinition.def.definition}${selectedDefinition.def.examples.length > 0 ? `\n\nExample: ${selectedDefinition.def.examples[0]}` : ''}${aiTranslation ? `\n\nVietnamese: ${aiTranslation.vi_meaning}` : result.word_meaning_vi ? `\n\nVietnamese: ${result.word_meaning_vi}` : ''}`
+                    ) : (
+                      aiTranslation 
+                        ? `${aiTranslation.vi_meaning}\n\nExample: ${aiTranslation.example_en}`
+                        : `${result.word_meaning_vi}\n\n${result.definitions[0]?.definition || ''}`
+                    )}
                   </div>
                 </div>
               </div>
