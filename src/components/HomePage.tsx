@@ -1,9 +1,7 @@
-import React, { useMemo, useState, useRef, useEffect } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useAppContext } from '../context/AppContext';
 import { getStudyStats } from '../utils/spacedRepetition';
-import { getOverdueCards, getLongOverdueCards } from '../utils/overdue';
-import CreateDialog from './CreateDialog';
-import './HomePage.css';
+import ActivityHeatmap from './ActivityHeatmap';
 
 interface HomePageProps {
   onStartQuickStudy: () => void;
@@ -13,292 +11,310 @@ interface HomePageProps {
   onOpenSettings: () => void;
   onExportBackup: () => void;
   onImportBackup: () => void;
+  onOpenDictionary: () => void;
 }
 
 const HomePage: React.FC<HomePageProps> = ({
   onStartQuickStudy,
-  onCreateNewSet,
-  onCreateNewFolder,
-  onViewFolders,
+  onOpenDictionary,
   onOpenSettings,
-  onExportBackup,
-  onImportBackup
+  onViewFolders
 }) => {
   const { state } = useAppContext();
-  const [showCreationMenu, setShowCreationMenu] = useState(false);
-  const [showCreateDialog, setShowCreateDialog] = useState<'folder' | 'set' | null>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
-
-  // Close menu when clicking outside
-  useEffect(() => {
-    if (!showCreationMenu) return;
-
-    const handleClickOutside = (event: MouseEvent) => {
-      const target = event.target as HTMLElement;
-      
-      // Check if click is outside menu
-      if (menuRef.current && !menuRef.current.contains(target)) {
-        const addBtn = document.querySelector('.add-icon-btn');
-        if (!addBtn || !addBtn.contains(target)) {
-          setShowCreationMenu(false);
-        }
-      }
-    };
-
-    // Delay adding listener to prevent immediate close
-    const timer = setTimeout(() => {
-      document.addEventListener('click', handleClickOutside);
-    }, 100);
-
-    return () => {
-      clearTimeout(timer);
-      document.removeEventListener('click', handleClickOutside);
-    };
-  }, [showCreationMenu]);
-
-  const handleCreateFolder = () => {
-    console.log('Opening Create Folder dialog');
-    setShowCreationMenu(false);
-    setShowCreateDialog('folder');
-  };
-
-  const handleCreateSet = () => {
-    console.log('Opening Create Set dialog');
-    setShowCreationMenu(false);
-    setShowCreateDialog('set');
-  };
+  const [dictionarySearch, setDictionarySearch] = useState('');
 
   const activeFlashcards = useMemo(
     () => state.flashcards.filter(card => card.status !== 'learned'),
     [state.flashcards]
   );
 
-  const learnedFlashcards = useMemo(
-    () => state.flashcards.filter(card => card.status === 'learned'),
-    [state.flashcards]
-  );
-
   const stats = useMemo(() => getStudyStats(activeFlashcards), [activeFlashcards]);
-  const overdueCards = useMemo(() => getOverdueCards(activeFlashcards), [activeFlashcards]);
-  const longOverdueCards = useMemo(() => getLongOverdueCards(activeFlashcards), [activeFlashcards]);
 
   const totalActiveCards = activeFlashcards.length;
   const hasCards = totalActiveCards > 0;
+  // stats.due already includes all cards due for review (including overdue cards)
+  // so we don't need to add overdueCards.length separately
+  const dueToday = stats.due;
+
+  // Calculate streak (consecutive days with study sessions)
+  const streak = useMemo(() => {
+    if (state.studySessions.length === 0) return 0;
+    
+    const sortedSessions = [...state.studySessions]
+      .map(s => new Date(s.date))
+      .sort((a, b) => b.getTime() - a.getTime());
+    
+    let currentStreak = 0;
+    let checkDate = new Date();
+    checkDate.setHours(0, 0, 0, 0);
+    
+    for (let session of sortedSessions) {
+      const sessionDate = new Date(session);
+      sessionDate.setHours(0, 0, 0, 0);
+      
+      const diffDays = Math.floor((checkDate.getTime() - sessionDate.getTime()) / (1000 * 60 * 60 * 24));
+      
+      if (diffDays === currentStreak) {
+        currentStreak++;
+      } else if (diffDays > currentStreak) {
+        break;
+      }
+    }
+    
+    return currentStreak;
+  }, [state.studySessions]);
+
+  // Calculate progress percentage
+  const progressPercentage = useMemo(() => {
+    if (totalActiveCards === 0) return 0;
+    const learned = state.flashcards.filter(c => c.status === 'learned').length;
+    const total = state.flashcards.length;
+    return total > 0 ? Math.round((learned / total) * 100) : 0;
+  }, [state.flashcards, totalActiveCards]);
+
+  // SVG circle calculations
+  const radius = 82;
+  const circumference = 2 * Math.PI * radius;
+  const strokeDashoffset = circumference - (progressPercentage / 100) * circumference;
+
+  const handleDictionarySearch = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (dictionarySearch.trim()) {
+      onOpenDictionary();
+    }
+  };
 
   return (
-    <div className="home-page">
-      {/* Create Dialog */}
-      {showCreateDialog && (
-        <CreateDialog
-          type={showCreateDialog}
-          onConfirm={(name) => {
-            console.log(`Creating ${showCreateDialog}:`, name);
-            if (showCreateDialog === 'folder') {
-              onCreateNewFolder(name);
-            } else {
-              onCreateNewSet(name);
-            }
-            setShowCreateDialog(null);
+    <div style={{ 
+      position: 'relative', 
+      zIndex: 2, 
+      pointerEvents: 'auto',
+      minHeight: '100vh'
+    }}>
+      {/* Top Navigation */}
+      <div style={{ 
+        position: 'fixed', 
+        top: '20px', 
+        right: '20px', 
+        zIndex: 1000,
+        display: 'flex',
+        gap: '12px',
+        pointerEvents: 'auto'
+      }}>
+        <button
+          onClick={onViewFolders}
+          style={{
+            width: '44px',
+            height: '44px',
+            borderRadius: '12px',
+            background: 'var(--bg-primary)',
+            border: '1px solid var(--border-color)',
+            backdropFilter: 'blur(20px)',
+            color: 'var(--text-primary)',
+            cursor: 'pointer',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            transition: 'all 0.3s ease',
+            boxShadow: '0 4px 16px rgba(0, 0, 0, 0.3)',
+            fontSize: '20px'
           }}
-          onCancel={() => setShowCreateDialog(null)}
-          defaultName={
-            showCreateDialog === 'folder' 
-              ? `Folder ${state.folders.length + 1}` 
-              : `Set ${state.vocabularySets.length + 1}`
-          }
-        />
-      )}
-
-      {/* Top Navigation Bar */}
-      <div className="home-top-nav">
-        <button 
-          type="button"
-          className="add-icon-btn"
-          onClick={(e) => {
-            e.preventDefault();
-            console.log('+ button clicked, current state:', showCreationMenu);
-            setShowCreationMenu(!showCreationMenu);
+          onMouseEnter={(e) => {
+            e.currentTarget.style.transform = 'scale(1.1)';
+            e.currentTarget.style.boxShadow = '0 8px 24px rgba(30, 144, 255, 0.4)';
           }}
-          aria-label="Create"
-          title="Create Folder or Set"
+          onMouseLeave={(e) => {
+            e.currentTarget.style.transform = 'scale(1)';
+            e.currentTarget.style.boxShadow = '0 4px 16px rgba(0, 0, 0, 0.3)';
+          }}
+          title="Manage Folders & Sets"
         >
-          <span style={{ fontSize: '20px', fontWeight: 'bold' }}>+</span>
+          📁
         </button>
         
-        <button 
-          className="settings-icon-btn"
+        <button
           onClick={onOpenSettings}
-          aria-label="Settings"
+          style={{
+            width: '44px',
+            height: '44px',
+            borderRadius: '12px',
+            background: 'var(--bg-primary)',
+            border: '1px solid var(--border-color)',
+            backdropFilter: 'blur(20px)',
+            color: 'var(--text-primary)',
+            cursor: 'pointer',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            transition: 'all 0.3s ease',
+            boxShadow: '0 4px 16px rgba(0, 0, 0, 0.3)'
+          }}
+          onMouseEnter={(e) => {
+            e.currentTarget.style.transform = 'scale(1.1) rotate(45deg)';
+            e.currentTarget.style.boxShadow = '0 8px 24px rgba(138, 43, 226, 0.4)';
+          }}
+          onMouseLeave={(e) => {
+            e.currentTarget.style.transform = 'scale(1) rotate(0deg)';
+            e.currentTarget.style.boxShadow = '0 4px 16px rgba(0, 0, 0, 0.3)';
+          }}
           title="Settings"
         >
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
             <circle cx="12" cy="12" r="3"/>
             <path d="M12 1v6m0 6v6m9-9h-6m-6 0H3"/>
           </svg>
         </button>
       </div>
 
-      {/* Creation Menu Dropdown */}
-      {showCreationMenu && (
-        <div className="creation-menu" ref={menuRef}>
-          <button 
-            type="button"
-            className="creation-menu-item"
-            onClick={handleCreateFolder}
-          >
-            <span className="creation-menu-icon">📁</span>
-            <span>Create Folder</span>
-          </button>
-          <button 
-            type="button"
-            className="creation-menu-item"
-            onClick={handleCreateSet}
-          >
-            <span className="creation-menu-icon">📚</span>
-            <span>Create Set</span>
-          </button>
-        </div>
-      )}
-
-      {/* Main Content */}
-      <div className="home-container">
-        {/* Header */}
-        <div className="home-header">
-          <h1 className="home-title">
-            <span className="title-icon">📚</span>
-            Vocabulary Flashcards
-          </h1>
-          <p className="home-subtitle">Master your vocabulary with spaced repetition</p>
-        </div>
-
-        {/* Quick Study Area - Center */}
-        <div className="quick-study-section glass-card">
-          <div className="quick-study-content">
-            <h2 className="quick-study-title">
-              <span className="glow-icon">⚡</span>
-              Quick Study
-            </h2>
-            <p className="quick-study-description">
-              {hasCards 
-                ? `Start learning immediately with ${totalActiveCards} card${totalActiveCards !== 1 ? 's' : ''} ready`
-                : 'Create your first set to start learning'}
-            </p>
-            
-            {hasCards && (
-              <div className="quick-stats">
-                <div className="quick-stat">
-                  <span className="stat-value">{stats.due}</span>
-                  <span className="stat-label">Due Today</span>
-                </div>
-                <div className="quick-stat">
-                  <span className="stat-value">{overdueCards.length + longOverdueCards.length}</span>
-                  <span className="stat-label">Overdue</span>
-                </div>
-                <div className="quick-stat">
-                  <span className="stat-value">{stats.new}</span>
-                  <span className="stat-label">New Words</span>
+      <div className="bento-grid">
+        {/* Card 1: Quick Study Hero */}
+        <div className="bento-card bento-hero">
+          <h2 className="bento-card-title">
+            <span>⚡</span>
+            Quick Study
+          </h2>
+          <p className="bento-card-subtitle">
+            {hasCards 
+              ? `${totalActiveCards} cards ready to master`
+              : 'Create your first set to start learning'}
+          </p>
+          
+          {hasCards && (
+            <>
+              <div className="circular-progress">
+                <svg className="circular-progress-ring" width="180" height="180">
+                  <defs>
+                    <linearGradient id="progress-gradient" x1="0%" y1="0%" x2="100%" y2="100%">
+                      <stop offset="0%" stopColor="#8a2be2" />
+                      <stop offset="100%" stopColor="#1e90ff" />
+                    </linearGradient>
+                  </defs>
+                  <circle
+                    className="circular-progress-circle-bg"
+                    cx="90"
+                    cy="90"
+                    r={radius}
+                  />
+                  <circle
+                    className="circular-progress-circle"
+                    cx="90"
+                    cy="90"
+                    r={radius}
+                    strokeDasharray={circumference}
+                    strokeDashoffset={strokeDashoffset}
+                  />
+                </svg>
+                <div className="circular-progress-text">
+                  <span className="circular-progress-value">{progressPercentage}%</span>
+                  <span className="circular-progress-label">Mastered</span>
                 </div>
               </div>
-            )}
+              
+              <button
+                onClick={onStartQuickStudy}
+                style={{
+                  padding: '16px 32px',
+                  background: 'linear-gradient(135deg, #8a2be2, #1e90ff)',
+                  border: 'none',
+                  borderRadius: '16px',
+                  color: 'white',
+                  fontSize: '18px',
+                  fontWeight: '700',
+                  cursor: 'pointer',
+                  transition: 'all 0.3s ease',
+                  boxShadow: '0 8px 24px rgba(138, 43, 226, 0.4)',
+                  marginTop: 'auto'
+                }}
+                onMouseEnter={(e) => {
+                  e.currentTarget.style.transform = 'translateY(-4px)';
+                  e.currentTarget.style.boxShadow = '0 12px 32px rgba(138, 43, 226, 0.6)';
+                }}
+                onMouseLeave={(e) => {
+                  e.currentTarget.style.transform = 'translateY(0)';
+                  e.currentTarget.style.boxShadow = '0 8px 24px rgba(138, 43, 226, 0.4)';
+                }}
+              >
+                🚀 Start Studying
+              </button>
+            </>
+          )}
+          
+          {!hasCards && (
+            <div style={{
+              marginTop: 'auto',
+              textAlign: 'center',
+              color: 'var(--text-tertiary)',
+              fontSize: '14px'
+            }}>
+              Create a folder and set to begin your learning journey
+            </div>
+          )}
+        </div>
 
-            <button 
-              className="quick-study-btn glow-btn"
-              onClick={onStartQuickStudy}
-              disabled={!hasCards}
-            >
-              <span className="btn-icon">🚀</span>
-              <span>Start Quick Study</span>
+        {/* Card 2: Dictionary Search */}
+        <div className="bento-card bento-dictionary">
+          <h2 className="bento-card-title">
+            <span>📖</span>
+            Dictionary
+          </h2>
+          <p className="bento-card-subtitle">
+            Look up words instantly with Cambridge Dictionary + AI
+          </p>
+          
+          <form onSubmit={handleDictionarySearch} className="dictionary-inline-search">
+            <input
+              type="text"
+              className="dictionary-inline-input"
+              placeholder="Search any word..."
+              value={dictionarySearch}
+              onChange={(e) => setDictionarySearch(e.target.value)}
+            />
+            <button type="submit" className="dictionary-inline-btn">
+              🔍
             </button>
-          </div>
+          </form>
         </div>
 
-        {/* Navigate to Folders Button */}
-        <div style={{ textAlign: 'center', marginBottom: '16px' }}>
-          <button 
-            className="glow-btn"
-            onClick={onViewFolders}
-            style={{ marginTop: '8px' }}
-          >
-            <span className="btn-icon">📁</span>
-            <span>Manage Folders & Sets</span>
-          </button>
-        </div>
-
-        {/* Stats Overview */}
-        <div className="stats-overview">
-          <h3 className="stats-title">Your Progress</h3>
-          <div className="stats-grid">
-            <div className="stat-card glass-card">
-              <div className="stat-icon">📚</div>
-              <div className="stat-info">
-                <div className="stat-number">{state.flashcards.length}</div>
-                <div className="stat-name">Total Cards</div>
-              </div>
-            </div>
-
-            <div className="stat-card glass-card">
-              <div className="stat-icon">✅</div>
-              <div className="stat-info">
-                <div className="stat-number">{learnedFlashcards.length}</div>
-                <div className="stat-name">Mastered</div>
-              </div>
-            </div>
-
-            <div className="stat-card glass-card">
-              <div className="stat-icon">📊</div>
-              <div className="stat-info">
-                <div className="stat-number">{state.studySessions.length}</div>
-                <div className="stat-name">Study Sessions</div>
-              </div>
-            </div>
-
-            <div className="stat-card glass-card">
-              <div className="stat-icon">⏰</div>
-              <div className="stat-info">
-                <div className="stat-number">{overdueCards.length + longOverdueCards.length}</div>
-                <div className="stat-name">Từ vựng học muộn</div>
-              </div>
+        {/* Card 3: Streak */}
+        <div className="bento-card bento-stat">
+          <h2 className="bento-card-title">
+            <span>🔥</span>
+            Streak
+          </h2>
+          
+          <div className="streak-container">
+            <div className="streak-icon">🔥</div>
+            <div className="streak-info">
+              <span className="streak-number">{streak}</span>
+              <div className="streak-label">Day{streak !== 1 ? 's' : ''}</div>
             </div>
           </div>
         </div>
 
-        {/* Level Distribution */}
-        {hasCards && (
-          <div className="level-distribution">
-            <h3 className="stats-title">Learning Progress by Level</h3>
-            <div className="levels-grid">
-              {Object.entries(stats.byLevel).map(([level, count]) => (
-                <div key={level} className="level-card glass-card">
-                  <div className="level-badge">L{level}</div>
-                  <div className="level-count">{count}</div>
-                  <div className="level-label">
-                    {level === '0' ? 'New' : 
-                     level === '1' ? '1 Day' :
-                     level === '2' ? '3 Days' :
-                     level === '3' ? '1 Week' :
-                     level === '4' ? '2 Weeks' : '1 Month'}
-                  </div>
-                </div>
-              ))}
-            </div>
+        {/* Card 4: Due Today */}
+        <div className="bento-card bento-stat">
+          <h2 className="bento-card-title">
+            <span>⏰</span>
+            Due Today
+          </h2>
+          
+          <div className="due-today-container">
+            <span className="due-today-number">{dueToday}</span>
+            <div className="due-today-label">Cards to Review</div>
           </div>
-        )}
+        </div>
 
-        {/* Backup Section */}
-        <div className="backup-section">
-          <h3 className="stats-title">💾 Backup & Restore</h3>
-          <div className="backup-cards">
-            <div className="backup-card glass-card" onClick={onExportBackup}>
-              <div className="backup-icon">⬇️</div>
-              <h4>Export Data</h4>
-              <p>Download your vocabulary data as JSON</p>
-            </div>
-            <div className="backup-card glass-card" onClick={onImportBackup}>
-              <div className="backup-icon">⬆️</div>
-              <h4>Import Data</h4>
-              <p>Restore from a backup file</p>
-            </div>
-          </div>
+        {/* Card 5: Activity Heatmap */}
+        <div className="bento-card bento-heatmap">
+          <h2 className="bento-card-title">
+            <span>📊</span>
+            Activity
+          </h2>
+          <p className="bento-card-subtitle">
+            Your learning journey over the past 90 days
+          </p>
+          
+          <ActivityHeatmap studySessions={state.studySessions} />
         </div>
       </div>
     </div>
@@ -306,4 +322,3 @@ const HomePage: React.FC<HomePageProps> = ({
 };
 
 export default HomePage;
-

@@ -13,8 +13,9 @@ import {
 import SettingsForm from './SettingsForm';
 import HomePage from './HomePage';
 import FoldersManagementPage from './FoldersManagementPage';
+import DictionaryPage from './DictionaryPage';
 
-type Page = 'home' | 'folders' | 'set-detail' | 'flashcard-list';
+type Page = 'home' | 'folders' | 'set-detail' | 'flashcard-list' | 'dictionary';
 
 const FlashcardManager: React.FC = () => {
   const { state, dispatch, storageError, clearStorageError } = useAppContext();
@@ -830,6 +831,52 @@ const FlashcardManager: React.FC = () => {
     );
   }
 
+  // Render dictionary page
+  if (currentPage === 'dictionary') {
+    return (
+      <div className="container" style={{ position: 'relative' }}>
+        {/* Back Button - Top Left */}
+        <button
+          onClick={() => setCurrentPage('home')}
+          style={{
+            position: 'fixed',
+            top: '12px',
+            left: '12px',
+            width: '36px',
+            height: '36px',
+            borderRadius: '50%',
+            background: '#2a2a2a',
+            border: '1px solid #3a3a3a',
+            color: 'white',
+            cursor: 'pointer',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            fontSize: '20px',
+            fontWeight: 'bold',
+            transition: 'all 0.2s ease',
+            boxShadow: '0 2px 8px rgba(0, 0, 0, 0.3)',
+            zIndex: 1000
+          }}
+          onMouseEnter={(e) => {
+            e.currentTarget.style.background = '#3a3a3a';
+            e.currentTarget.style.boxShadow = '0 4px 12px rgba(0, 0, 0, 0.4)';
+          }}
+          onMouseLeave={(e) => {
+            e.currentTarget.style.background = '#2a2a2a';
+            e.currentTarget.style.boxShadow = '0 2px 8px rgba(0, 0, 0, 0.3)';
+          }}
+          title="Back to Home"
+        >
+          ×
+        </button>
+        {storageBanner}
+        {notificationBanner}
+        <DictionaryPage />
+      </div>
+    );
+  }
+
   // Render home page
   return (
     <>
@@ -843,6 +890,7 @@ const FlashcardManager: React.FC = () => {
         onOpenSettings={() => setShowSettings(true)}
         onExportBackup={handleExportBackup}
         onImportBackup={handleImportBackup}
+        onOpenDictionary={() => setCurrentPage('dictionary')}
       />
       <input
         type="file"

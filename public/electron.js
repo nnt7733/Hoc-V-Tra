@@ -2,6 +2,9 @@ const { app, BrowserWindow, ipcMain, Notification } = require('electron');
 const path = require('path');
 const Store = require('electron-store');
 const schedule = require('node-schedule');
+const axios = require('axios');
+const cheerio = require('cheerio');
+const { GoogleGenerativeAI } = require('@google/generative-ai');
 
 // Check if running in development mode
 const isDev = process.env.NODE_ENV === 'development' || process.env.ELECTRON_IS_DEV === '1';
@@ -19,6 +22,230 @@ const store = new Store({
 });
 
 let reminderJob = null;
+
+// Initialize Gemini AI (if API key is available)
+let genAI = null;
+let geminiModel = null;
+
+function initializeGeminiAI() {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (apiKey) {
+    try {
+      genAI = new GoogleGenerativeAI(apiKey);
+      geminiModel = genAI.getGenerativeModel({ model: 'gemini-2.0-flash-exp' });
+      console.log('[AI] Gemini AI initialized successfully');
+    } catch (error) {
+      console.error('[AI] Failed to initialize Gemini:', error);
+    }
+  } else {
+    console.log('[AI] GEMINI_API_KEY not found in environment variables');
+  }
+}
+
+// Cambridge Dictionary scraping functions
+async function scrapeCambridgeDictionary(word) {
+  const url = `https://dictionary.cambridge.org/dictionary/english/${word.toLowerCase()}`;
+  
+  try {
+    const response = await axios.get(url, {
+      timeout: 10000,
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        'Accept-Language': 'en-US,en;q=0.9'
+      }
+    });
+    
+    const $ = cheerio.load(response.data);
+    
+    // Check if word not found
+    const pageText = $('body').text().toLowerCase();
+    const notFoundIndicators = [
+      'sorry, we couldn\'t find any results',
+      'no results found',
+      'we couldn\'t find any results'
+    ];
+    
+    for (const indicator of notFoundIndicators) {
+      if (pageText.includes(indicator)) {
+        return null;
+      }
+    }
+    
+    // Get phonetics
+    const phonetics = {
+      uk: '',
+      us: ''
+    };
+    
+    const pronSection = $('.pos-header');
+    const ukDiv = pronSection.find('.uk .ipa');
+    if (ukDiv.length) {
+      phonetics.uk = ukDiv.first().text().trim();
+    }
+    
+    const usDiv = pronSection.find('.us .ipa');
+    if (usDiv.length) {
+      phonetics.us = usDiv.first().text().trim();
+    }
+    
+    // Get audio URLs
+    const audioUrls = {
+      uk: '',
+      us: ''
+    };
+    
+    $('source[type="audio/mpeg"]').each((i, elem) => {
+      const src = $(elem).attr('src');
+      if (src) {
+        if (src.toLowerCase().includes('uk')) {
+          audioUrls.uk = 'https://dictionary.cambridge.org' + src;
+        } else if (src.toLowerCase().includes('us')) {
+          audioUrls.us = 'https://dictionary.cambridge.org' + src;
+        }
+      }
+    });
+    
+    // Get definitions
+    const definitions = [];
+    const entryBody = $('.entry-body');
+    
+    if (entryBody.length === 0) {
+      return null;
+    }
+    
+    const posBodies = entryBody.find('.pos-body').slice(0, 3);
+    
+    posBodies.each((i, posBody) => {
+      const $posBody = $(posBody);
+      const posHeader = $posBody.prev('.pos-header');
+      let pos = '';
+      
+      if (posHeader.length) {
+        const posElem = posHeader.find('.pos');
+        if (posElem.length) {
+          pos = posElem.text().trim();
+        }
+      }
+      
+      const defBlocks = $posBody.find('.def-block').slice(0, 2);
+      
+      defBlocks.each((j, block) => {
+        const $block = $(block);
+        const defElem = $block.find('.def');
+        
+        if (defElem.length) {
+          const definition = defElem.text().trim();
+          const examples = [];
+          
+          $block.find('.eg').slice(0, 2).each((k, ex) => {
+            examples.push($(ex).text().trim());
+          });
+          
+          definitions.push({
+            pos: pos,
+            definition: definition,
+            examples: examples
+          });
+          
+          pos = ''; // Only show pos for first definition
+        }
+      });
+    });
+    
+    if (definitions.length === 0) {
+      return null;
+    }
+    
+    return {
+      word: word,
+      phonetic_uk: phonetics.uk,
+      phonetic_us: phonetics.us,
+      audio_uk: audioUrls.uk,
+      audio_us: audioUrls.us,
+      definitions: definitions
+    };
+    
+  } catch (error) {
+    console.error('[Dictionary] Error scraping Cambridge:', error.message);
+    return null;
+  }
+}
+
+// Google Translate fallback (simple translation)
+async function translateWithGoogle(text) {
+  try {
+    const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=vi&dt=t&q=${encodeURIComponent(text)}`;
+    const response = await axios.get(url, { timeout: 5000 });
+    
+    if (response.data && response.data[0] && response.data[0][0]) {
+      return response.data[0][0][0];
+    }
+    return '';
+  } catch (error) {
+    console.error('[Translate] Google Translate error:', error.message);
+    return '';
+  }
+}
+
+// AI Translation with Gemini
+async function translateWithAI(word, definitions, context = '') {
+  if (!geminiModel) {
+    console.log('[AI] Gemini not initialized, using Google Translate fallback');
+    const translation = await translateWithGoogle(word);
+    return {
+      vi_meaning: translation,
+      example_en: definitions[0]?.examples[0] || `${word} is commonly used in English.`
+    };
+  }
+  
+  try {
+    const defsText = definitions.map(d => d.definition).join('; ');
+    const prompt = `You are a bilingual English-Vietnamese lexicographer. Given an English headword, its brief glosses, and an optional user-provided context, produce: (1) a concise Vietnamese meaning of the headword that best fits the context (≤6 words), and (2) one short English example sentence that naturally uses the word. Output as JSON: {"vi_meaning": string, "example_en": string}.
+
+Headword: ${word}
+Glosses: ${defsText}
+Context: ${context || '(none)'}`;
+
+    console.log(`[AI] Calling Gemini for '${word}'`);
+    
+    const result = await geminiModel.generateContent(prompt);
+    const response = await result.response;
+    const text = response.text().trim();
+    
+    console.log(`[AI] Response: ${text}`);
+    
+    // Parse JSON response
+    const jsonMatch = text.match(/\{[\s\S]*\}/);
+    if (jsonMatch) {
+      try {
+        const parsed = JSON.parse(jsonMatch[0]);
+        return {
+          vi_meaning: parsed.vi_meaning || '',
+          example_en: parsed.example_en || ''
+        };
+      } catch (parseError) {
+        console.error('[AI] JSON parse error:', parseError);
+      }
+    }
+    
+    // Fallback: extract from text
+    const lines = text.split('\n').filter(l => l.trim());
+    return {
+      vi_meaning: lines[0]?.substring(0, 60) || '',
+      example_en: lines[1] || definitions[0]?.examples[0] || ''
+    };
+    
+  } catch (error) {
+    console.error('[AI] Gemini error:', error.message);
+    // Fallback to Google Translate
+    const translation = await translateWithGoogle(word);
+    return {
+      vi_meaning: translation,
+      example_en: definitions[0]?.examples[0] || ''
+    };
+  }
+}
 
 function scheduleReminder() {
   if (reminderJob) {
@@ -100,6 +327,59 @@ function setupIPCHandlers() {
     store.set('reminder', sanitizedReminder);
     scheduleReminder();
     return { success: true };
+  });
+
+  // Dictionary: Search word in Cambridge Dictionary
+  ipcMain.handle('dictionary:search', async (_event, word) => {
+    try {
+      console.log(`[Dictionary] Searching for: ${word}`);
+      
+      const result = await scrapeCambridgeDictionary(word);
+      
+      if (!result) {
+        return {
+          success: false,
+          error: 'Word not found in Cambridge Dictionary'
+        };
+      }
+      
+      // Get basic Vietnamese translation
+      const viTranslation = await translateWithGoogle(word);
+      result.word_meaning_vi = viTranslation;
+      
+      return {
+        success: true,
+        data: result
+      };
+      
+    } catch (error) {
+      console.error('[Dictionary] Search error:', error);
+      return {
+        success: false,
+        error: error.message
+      };
+    }
+  });
+
+  // AI: Translate with context using Gemini
+  ipcMain.handle('ai:translate', async (_event, { word, definitions, context }) => {
+    try {
+      console.log(`[AI] Translating '${word}' with context: ${context}`);
+      
+      const result = await translateWithAI(word, definitions, context);
+      
+      return {
+        success: true,
+        data: result
+      };
+      
+    } catch (error) {
+      console.error('[AI] Translation error:', error);
+      return {
+        success: false,
+        error: error.message
+      };
+    }
   });
 
   // Fetch Quizlet set data
@@ -315,6 +595,7 @@ app.on('ready', () => {
   createWindow();
   setupIPCHandlers();
   scheduleReminder();
+  initializeGeminiAI();
 });
 
 app.on('before-quit', () => {

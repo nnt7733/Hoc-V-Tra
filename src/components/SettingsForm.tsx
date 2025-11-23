@@ -18,26 +18,6 @@ type SettingsFormProps = {
   onClose: () => void;
 };
 
-declare global {
-  interface Window {
-    electronAPI?: {
-      getSettings: () => Promise<Settings>;
-      setOpenAtLogin: (
-        enabled: boolean
-      ) => Promise<{ success: boolean; error?: string } | void>;
-      setReminder: (
-        settings: ReminderSettings
-      ) => Promise<{ success: boolean; error?: string } | void>;
-      fetchQuizlet: (url: string) => Promise<{
-        success: boolean;
-        terms?: { term: string; definition: string }[];
-        count?: number;
-        error?: string;
-      }>;
-    };
-  }
-}
-
 const DEFAULT_REMINDER: ReminderSettings = {
   enabled: false,
   hour: 8,
