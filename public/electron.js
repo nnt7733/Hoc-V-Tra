@@ -23,23 +23,76 @@ const store = new Store({
 
 let reminderJob = null;
 
-// Initialize Gemini AI (if API key is available)
+// Gemini AI with API Key Rotation (matching Python implementation)
+const GEMINI_API_KEYS = [
+  'AIzaSyCz0JtTfcbSjhQ54wux1QPHvQGDGCjbzmw',  // Key 1
+  'AIzaSyCaAHdPoLt4ZiJMv3Kv5b6-X9UWrkNCYDo',  // Key 2
+  'AIzaSyCz7CazBX2o2-hfBag4pQuKYJXOqKTgrm8',  // Key 3
+  'AIzaSyAe7C3CSmAb8j7NuqZSxXJpWO3DITUaqZA',  // Key 4
+  'AIzaSyA-fqbIETEndKrMmaT83GEFvFNQ1STmOxQ',  // Key 5
+];
+
+// Also support environment variable (single key)
+const envApiKey = process.env.GEMINI_API_KEY;
+if (envApiKey && !GEMINI_API_KEYS.includes(envApiKey)) {
+  GEMINI_API_KEYS.push(envApiKey);
+}
+
+let currentKeyIndex = 0;
 let genAI = null;
 let geminiModel = null;
+let geminiEnabled = false;
 
 function initializeGeminiAI() {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (apiKey) {
-    try {
-      genAI = new GoogleGenerativeAI(apiKey);
-      geminiModel = genAI.getGenerativeModel({ model: 'gemini-2.0-flash-exp' });
-      console.log('[AI] Gemini AI initialized successfully');
-    } catch (error) {
-      console.error('[AI] Failed to initialize Gemini:', error);
-    }
-  } else {
-    console.log('[AI] GEMINI_API_KEY not found in environment variables');
+  if (currentKeyIndex >= GEMINI_API_KEYS.length) {
+    console.log('[AI] All API keys exhausted');
+    geminiEnabled = false;
+    return false;
   }
+
+  try {
+    const apiKey = GEMINI_API_KEYS[currentKeyIndex];
+    genAI = new GoogleGenerativeAI(apiKey);
+    geminiModel = genAI.getGenerativeModel({ model: 'gemini-2.0-flash-exp' });
+    geminiEnabled = true;
+    console.log(`[AI] ✅ Gemini initialized with API key #${currentKeyIndex + 1}/${GEMINI_API_KEYS.length}`);
+    return true;
+  } catch (error) {
+    console.error(`[AI] ❌ Key #${currentKeyIndex + 1} failed:`, error.message);
+    return false;
+  }
+}
+
+function switchToNextApiKey() {
+  const oldIndex = currentKeyIndex;
+  currentKeyIndex++;
+  
+  if (currentKeyIndex >= GEMINI_API_KEYS.length) {
+    console.log('[AI] ⚠️ All API keys exhausted');
+    geminiEnabled = false;
+    return false;
+  }
+  
+  console.log(`[AI] 🔄 Switching from key #${oldIndex + 1} to key #${currentKeyIndex + 1}`);
+  return initializeGeminiAI();
+}
+
+function handleApiError(error) {
+  const errorMsg = error.message || String(error);
+  
+  // Check for quota/rate limit errors
+  if (errorMsg.includes('429') || errorMsg.includes('quota') || errorMsg.includes('rate limit')) {
+    console.log('[AI] ⚠️ Rate limit/quota exceeded, switching key...');
+    return switchToNextApiKey();
+  }
+  
+  // Check for invalid API key
+  if (errorMsg.includes('401') || errorMsg.includes('403') || errorMsg.includes('API_KEY_INVALID')) {
+    console.log('[AI] ⚠️ Invalid API key, switching...');
+    return switchToNextApiKey();
+  }
+  
+  return false; // Don't switch for other errors
 }
 
 // Cambridge Dictionary scraping functions
@@ -188,10 +241,10 @@ async function translateWithGoogle(text) {
   }
 }
 
-// AI Translation with Gemini
+// AI Translation with Gemini (with API key rotation)
 async function translateWithAI(word, definitions, context = '') {
-  if (!geminiModel) {
-    console.log('[AI] Gemini not initialized, using Google Translate fallback');
+  if (!geminiEnabled || !geminiModel) {
+    console.log('[AI] Gemini not available, using Google Translate fallback');
     const translation = await translateWithGoogle(word);
     return {
       vi_meaning: translation,
@@ -199,52 +252,80 @@ async function translateWithAI(word, definitions, context = '') {
     };
   }
   
-  try {
-    const defsText = definitions.map(d => d.definition).join('; ');
-    const prompt = `You are a bilingual English-Vietnamese lexicographer. Given an English headword, its brief glosses, and an optional user-provided context, produce: (1) a concise Vietnamese meaning of the headword that best fits the context (≤6 words), and (2) one short English example sentence that naturally uses the word. Output as JSON: {"vi_meaning": string, "example_en": string}.
+  const maxRetries = GEMINI_API_KEYS.length;
+  let retryCount = 0;
+  
+  while (retryCount < maxRetries) {
+    try {
+      const defsText = definitions.map(d => d.definition).join('; ');
+      const prompt = `You are a bilingual English-Vietnamese lexicographer. Given an English headword, its brief glosses, and an optional user-provided context, produce: (1) a concise Vietnamese meaning of the headword that best fits the context (≤6 words), and (2) one short English example sentence that naturally uses the word. Output as JSON: {"vi_meaning": string, "example_en": string}.
 
 Headword: ${word}
 Glosses: ${defsText}
 Context: ${context || '(none)'}`;
 
-    console.log(`[AI] Calling Gemini for '${word}'`);
-    
-    const result = await geminiModel.generateContent(prompt);
-    const response = await result.response;
-    const text = response.text().trim();
-    
-    console.log(`[AI] Response: ${text}`);
-    
-    // Parse JSON response
-    const jsonMatch = text.match(/\{[\s\S]*\}/);
-    if (jsonMatch) {
-      try {
-        const parsed = JSON.parse(jsonMatch[0]);
-        return {
-          vi_meaning: parsed.vi_meaning || '',
-          example_en: parsed.example_en || ''
-        };
-      } catch (parseError) {
-        console.error('[AI] JSON parse error:', parseError);
+      console.log(`[AI] Calling Gemini for '${word}' with context: ${context ? context.substring(0, 50) : '(none)'}`);
+      
+      const result = await geminiModel.generateContent(prompt);
+      const response = await result.response;
+      const text = response.text().trim();
+      
+      console.log(`[AI] Response: ${text.substring(0, 200)}`);
+      
+      // Parse JSON response
+      const jsonMatch = text.match(/\{[\s\S]*\}/);
+      let viMeaning = null;
+      let exampleEn = null;
+      
+      if (jsonMatch) {
+        try {
+          const parsed = JSON.parse(jsonMatch[0]);
+          viMeaning = parsed.vi_meaning;
+          exampleEn = parsed.example_en;
+          console.log(`[AI] Parsed: vi=${viMeaning}, ex=${exampleEn}`);
+        } catch (parseError) {
+          console.error('[AI] JSON parse error:', parseError);
+        }
+      }
+      
+      // Fallback: extract from first line
+      if (!viMeaning && text) {
+        viMeaning = text.split('\n')[0].substring(0, 60);
+        console.log(`[AI] Fallback vi from first line: ${viMeaning}`);
+      }
+      
+      if (!exampleEn) {
+        exampleEn = `${word.charAt(0).toUpperCase() + word.slice(1)} is used naturally in this context.`;
+      }
+      
+      return {
+        vi_meaning: (viMeaning || '').trim(),
+        example_en: (exampleEn || '').trim()
+      };
+      
+    } catch (error) {
+      console.error(`[AI] Error (attempt ${retryCount + 1}/${maxRetries}):`, error.message);
+      
+      // Try switching API key on error
+      const switched = handleApiError(error);
+      if (switched) {
+        retryCount++;
+        console.log(`[AI] Retrying with new key (attempt ${retryCount}/${maxRetries})`);
+        continue; // Retry with new key
+      } else {
+        // If can't switch or other error, break and use fallback
+        break;
       }
     }
-    
-    // Fallback: extract from text
-    const lines = text.split('\n').filter(l => l.trim());
-    return {
-      vi_meaning: lines[0]?.substring(0, 60) || '',
-      example_en: lines[1] || definitions[0]?.examples[0] || ''
-    };
-    
-  } catch (error) {
-    console.error('[AI] Gemini error:', error.message);
-    // Fallback to Google Translate
-    const translation = await translateWithGoogle(word);
-    return {
-      vi_meaning: translation,
-      example_en: definitions[0]?.examples[0] || ''
-    };
   }
+  
+  // Fallback to Google Translate if all retries failed
+  console.log('[AI] All retries failed, using Google Translate fallback');
+  const translation = await translateWithGoogle(word);
+  return {
+    vi_meaning: translation,
+    example_en: definitions[0]?.examples[0] || `${word} is commonly used in English.`
+  };
 }
 
 function scheduleReminder() {

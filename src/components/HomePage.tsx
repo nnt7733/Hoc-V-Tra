@@ -223,7 +223,10 @@ const HomePage: React.FC<HomePageProps> = ({
                   cursor: 'pointer',
                   transition: 'all 0.3s ease',
                   boxShadow: '0 8px 24px rgba(138, 43, 226, 0.4)',
-                  marginTop: 'auto'
+                  marginTop: 'auto',
+                  position: 'relative',
+                  zIndex: 10,
+                  pointerEvents: 'auto'
                 }}
                 onMouseEnter={(e) => {
                   e.currentTarget.style.transform = 'translateY(-4px)';

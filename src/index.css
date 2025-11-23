@@ -1096,11 +1096,18 @@ h2, h3 {
   width: 180px;
   height: 180px;
   margin: 20px auto;
+  pointer-events: none;
+  z-index: 1;
 }
 
 .circular-progress-ring {
   transform: rotate(-90deg);
   filter: drop-shadow(0 0 20px var(--aurora-purple));
+  pointer-events: none;
+}
+
+.circular-progress-text {
+  pointer-events: none;
 }
 
 .circular-progress-circle-bg {
@@ -1238,6 +1245,9 @@ h2, h3 {
   display: flex;
   gap: 12px;
   margin-top: auto;
+  position: relative;
+  z-index: 10;
+  pointer-events: auto;
 }
 
 .dictionary-inline-input {
@@ -1250,6 +1260,9 @@ h2, h3 {
   font-size: 16px;
   outline: none;
   transition: all 0.3s ease;
+  pointer-events: auto;
+  z-index: 10;
+  position: relative;
 }
 
 .dictionary-inline-input:focus {
@@ -1271,6 +1284,9 @@ h2, h3 {
   font-weight: 600;
   cursor: pointer;
   transition: all 0.3s ease;
+  pointer-events: auto;
+  z-index: 10;
+  position: relative;
 }
 
 .dictionary-inline-btn:hover {
