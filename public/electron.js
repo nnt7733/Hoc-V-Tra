@@ -42,54 +42,86 @@ let currentKeyIndex = 0;
 let genAI = null;
 let geminiModel = null;
 let geminiEnabled = false;
+// Mutex to prevent concurrent key switching
+let keySwitchLock = false;
+let keySwitchQueue = [];
 
-function initializeGeminiAI() {
-  if (currentKeyIndex >= GEMINI_API_KEYS.length) {
+// Initialize with a specific key index (thread-safe)
+function initializeGeminiAIWithKey(keyIndex) {
+  if (keyIndex >= GEMINI_API_KEYS.length) {
     console.log('[AI] All API keys exhausted');
     geminiEnabled = false;
     return false;
   }
 
   try {
-    const apiKey = GEMINI_API_KEYS[currentKeyIndex];
+    const apiKey = GEMINI_API_KEYS[keyIndex];
     genAI = new GoogleGenerativeAI(apiKey);
     geminiModel = genAI.getGenerativeModel({ model: 'gemini-2.0-flash-exp' });
     geminiEnabled = true;
-    console.log(`[AI] ✅ Gemini initialized with API key #${currentKeyIndex + 1}/${GEMINI_API_KEYS.length}`);
+    console.log(`[AI] ✅ Gemini initialized with API key #${keyIndex + 1}/${GEMINI_API_KEYS.length}`);
     return true;
   } catch (error) {
-    console.error(`[AI] ❌ Key #${currentKeyIndex + 1} failed:`, error.message);
+    console.error(`[AI] ❌ Key #${keyIndex + 1} failed:`, error.message);
     return false;
   }
 }
 
-function switchToNextApiKey() {
-  const oldIndex = currentKeyIndex;
-  currentKeyIndex++;
-  
-  if (currentKeyIndex >= GEMINI_API_KEYS.length) {
-    console.log('[AI] ⚠️ All API keys exhausted');
-    geminiEnabled = false;
-    return false;
-  }
-  
-  console.log(`[AI] 🔄 Switching from key #${oldIndex + 1} to key #${currentKeyIndex + 1}`);
-  return initializeGeminiAI();
+function initializeGeminiAI() {
+  return initializeGeminiAIWithKey(currentKeyIndex);
 }
 
-function handleApiError(error) {
+// Thread-safe key switching: only one request can switch keys at a time
+async function switchToNextApiKey() {
+  // If lock is held, queue this request
+  if (keySwitchLock) {
+    return new Promise((resolve) => {
+      keySwitchQueue.push(resolve);
+    });
+  }
+  
+  // Acquire lock
+  keySwitchLock = true;
+  
+  try {
+    const oldIndex = currentKeyIndex;
+    const nextIndex = currentKeyIndex + 1;
+    
+    if (nextIndex >= GEMINI_API_KEYS.length) {
+      console.log('[AI] ⚠️ All API keys exhausted');
+      geminiEnabled = false;
+      return false;
+    }
+    
+    currentKeyIndex = nextIndex;
+    console.log(`[AI] 🔄 Switching from key #${oldIndex + 1} to key #${currentKeyIndex + 1}`);
+    const success = initializeGeminiAI();
+    
+    return success;
+  } finally {
+    // Release lock and process queue
+    keySwitchLock = false;
+    if (keySwitchQueue.length > 0) {
+      const nextResolver = keySwitchQueue.shift();
+      // Process next queued request
+      switchToNextApiKey().then(nextResolver);
+    }
+  }
+}
+
+async function handleApiError(error) {
   const errorMsg = error.message || String(error);
   
   // Check for quota/rate limit errors
   if (errorMsg.includes('429') || errorMsg.includes('quota') || errorMsg.includes('rate limit')) {
     console.log('[AI] ⚠️ Rate limit/quota exceeded, switching key...');
-    return switchToNextApiKey();
+    return await switchToNextApiKey();
   }
   
   // Check for invalid API key
   if (errorMsg.includes('401') || errorMsg.includes('403') || errorMsg.includes('API_KEY_INVALID')) {
     console.log('[AI] ⚠️ Invalid API key, switching...');
-    return switchToNextApiKey();
+    return await switchToNextApiKey();
   }
   
   return false; // Don't switch for other errors
@@ -350,6 +382,12 @@ async function translateWithAI(word, definitions, context = '') {
   let retryCount = 0;
   
   while (retryCount < maxRetries) {
+    // Check bounds before attempting
+    if (currentKeyIndex >= GEMINI_API_KEYS.length) {
+      console.log('[AI] ⚠️ All API keys exhausted, breaking retry loop');
+      break;
+    }
+    
     try {
       const defsText = definitions.map(d => d.definition).join('; ');
       const prompt = `You are a bilingual English-Vietnamese lexicographer. Given an English headword, its brief glosses, and an optional user-provided context, produce: (1) a concise Vietnamese meaning of the headword that best fits the context (≤6 words), and (2) one short English example sentence that naturally uses the word. Output as JSON: {"vi_meaning": string, "example_en": string}.
@@ -358,7 +396,7 @@ Headword: ${word}
 Glosses: ${defsText}
 Context: ${context || '(none)'}`;
 
-      console.log(`[AI] Calling Gemini for '${word}' with context: ${context ? context.substring(0, 50) : '(none)'}`);
+      console.log(`[AI] Calling Gemini for '${word}' with context: ${context ? context.substring(0, 50) : '(none)'} (key #${currentKeyIndex + 1})`);
       
       const result = await geminiModel.generateContent(prompt);
       const response = await result.response;
@@ -366,48 +404,72 @@ Context: ${context || '(none)'}`;
       
       console.log(`[AI] Response: ${text.substring(0, 200)}`);
       
-      // Parse JSON response
-      const jsonMatch = text.match(/\{[\s\S]*\}/);
+      // Parse JSON response - improved regex to match first complete JSON object
       let viMeaning = null;
       let exampleEn = null;
       
-      if (jsonMatch) {
+      // Try to find JSON object - match from first { to last } in a balanced way
+      const jsonMatch = text.match(/\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}/);
+      if (jsonMatch && jsonMatch[0]) {
         try {
           const parsed = JSON.parse(jsonMatch[0]);
-          viMeaning = parsed.vi_meaning;
-          exampleEn = parsed.example_en;
+          viMeaning = parsed.vi_meaning || parsed.viMeaning || null;
+          exampleEn = parsed.example_en || parsed.exampleEn || null;
           console.log(`[AI] Parsed: vi=${viMeaning}, ex=${exampleEn}`);
         } catch (parseError) {
           console.error('[AI] JSON parse error:', parseError);
+          // Try alternative: find JSON-like structure with quotes
+          const altMatch = text.match(/"vi_meaning"\s*:\s*"([^"]+)"|"viMeaning"\s*:\s*"([^"]+)"/i);
+          if (altMatch) {
+            viMeaning = altMatch[1] || altMatch[2];
+          }
+          const altExampleMatch = text.match(/"example_en"\s*:\s*"([^"]+)"|"exampleEn"\s*:\s*"([^"]+)"/i);
+          if (altExampleMatch) {
+            exampleEn = altExampleMatch[1] || altExampleMatch[2];
+          }
         }
       }
       
-      // Fallback: extract from first line
+      // Fallback: extract from first line if JSON parsing failed
       if (!viMeaning && text) {
-        viMeaning = text.split('\n')[0].substring(0, 60);
+        const firstLine = text.split('\n')[0].trim();
+        // Remove markdown code blocks if present
+        viMeaning = firstLine.replace(/```json\s*|\s*```/g, '').substring(0, 60);
         console.log(`[AI] Fallback vi from first line: ${viMeaning}`);
       }
       
+      // Ensure we have fallback values
       if (!exampleEn) {
         exampleEn = `${word.charAt(0).toUpperCase() + word.slice(1)} is used naturally in this context.`;
       }
       
+      if (!viMeaning) {
+        viMeaning = '';
+      }
+      
       return {
-        vi_meaning: (viMeaning || '').trim(),
-        example_en: (exampleEn || '').trim()
+        vi_meaning: viMeaning.trim(),
+        example_en: exampleEn.trim()
       };
       
     } catch (error) {
-      console.error(`[AI] Error (attempt ${retryCount + 1}/${maxRetries}):`, error.message);
+      retryCount++; // Always increment retry count to prevent infinite loop
+      console.error(`[AI] Error (attempt ${retryCount}/${maxRetries}):`, error.message);
+      
+      // Check bounds before attempting to switch
+      if (currentKeyIndex >= GEMINI_API_KEYS.length - 1) {
+        console.log('[AI] ⚠️ No more keys to switch to, breaking');
+        break;
+      }
       
       // Try switching API key on error
-      const switched = handleApiError(error);
+      const switched = await handleApiError(error);
       if (switched) {
-        retryCount++;
         console.log(`[AI] Retrying with new key (attempt ${retryCount}/${maxRetries})`);
         continue; // Retry with new key
       } else {
         // If can't switch or other error, break and use fallback
+        console.log('[AI] Cannot switch key or non-API error, breaking retry loop');
         break;
       }
     }
@@ -537,6 +599,43 @@ function setupIPCHandlers() {
   });
 
   // AI: Translate with context using Gemini
+  // Text translation handler (for text mode)
+  ipcMain.handle('translate:text', async (_event, { text, useAI: useAIFlag }) => {
+    try {
+      console.log(`[Translate] Translating text (useAI: ${useAIFlag}):`, text.substring(0, 50) + '...');
+      
+      let result = '';
+      if (useAIFlag && geminiEnabled && geminiModel) {
+        // Use AI for text translation
+        try {
+          const prompt = `Translate the following English text to Vietnamese. Provide a natural, fluent translation that preserves the meaning and tone:\n\n"${text}"\n\nTranslation:`;
+          const aiResult = await geminiModel.generateContent(prompt);
+          const response = await aiResult.response;
+          result = response.text().trim();
+          console.log('[Translate] AI translation successful');
+        } catch (aiError) {
+          console.warn('[Translate] AI translation failed, falling back to Google:', aiError.message);
+          result = await translateWithGoogle(text);
+        }
+      } else {
+        // Use Google Translate
+        result = await translateWithGoogle(text);
+        console.log('[Translate] Google translation successful');
+      }
+      
+      return {
+        success: true,
+        data: result
+      };
+    } catch (error) {
+      console.error('[Translate] Text translation error:', error);
+      return {
+        success: false,
+        error: error.message || 'Translation failed'
+      };
+    }
+  });
+
   ipcMain.handle('ai:translate', async (_event, { word, definitions, context }) => {
     try {
       console.log(`[AI] Translating '${word}' with context: ${context}`);

@@ -24,12 +24,26 @@ interface AITranslationResult {
   example_en: string;
 }
 
-const DictionaryPage: React.FC = () => {
-  const [searchWord, setSearchWord] = useState('');
+interface DictionaryPageProps {
+  initialQuery?: string;
+  useAI?: boolean;
+  isTextMode?: boolean;
+  aiContext?: string;
+  onAITranslate?: () => void;
+}
+
+const DictionaryPage: React.FC<DictionaryPageProps> = ({ 
+  initialQuery, 
+  useAI: propUseAI = true, 
+  isTextMode: propIsTextMode = false,
+  aiContext: propAIContext = '',
+  onAITranslate: propOnAITranslate
+}) => {
+  const [searchWord, setSearchWord] = useState(initialQuery || '');
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<DictionaryResult | null>(null);
   const [error, setError] = useState('');
-  const [aiContext, setAIContext] = useState('');
+  const [aiContext, setAIContext] = useState(propAIContext);
   const [aiTranslation, setAITranslation] = useState<AITranslationResult | null>(null);
   const [aiLoading, setAILoading] = useState(false);
   const [showAddToFlashcard, setShowAddToFlashcard] = useState(false);
@@ -42,17 +56,50 @@ const DictionaryPage: React.FC = () => {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const suggestionsRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const hasAutoFetchedRef = useRef(false);
   const { state, dispatch } = useAppContext();
   const folders: Folder[] = state.folders;
   const sets: VocabularySet[] = state.vocabularySets;
   const flashcards: Flashcard[] = state.flashcards;
 
-  const handleSearch = async (e: React.FormEvent) => {
-    e.preventDefault();
+  // Save search to history
+  const saveToHistory = React.useCallback((word: string) => {
+    const wordLower = word.toLowerCase().trim();
+    if (wordLower.length < 2) return;
     
-    if (!searchWord.trim()) return;
+    setSearchHistory(prev => {
+      const updated = [wordLower, ...prev.filter(w => w !== wordLower)].slice(0, 50);
+      localStorage.setItem('dictionary_search_history', JSON.stringify(updated));
+      return updated;
+    });
+  }, []);
+
+  const handleSearch = React.useCallback(async (e?: React.FormEvent, wordOverride?: string) => {
+    if (e) {
+      e.preventDefault();
+    }
     
-    const word = searchWord.trim();
+    const wordToSearch = (wordOverride || searchWord).trim();
+    if (!wordToSearch) {
+      console.log('[DictionaryPage] Empty search query, skipping');
+      return;
+    }
+    
+    console.log('[DictionaryPage] Starting search for:', wordToSearch);
+    
+    // Check if electronAPI is available
+    if (!window.electronAPI) {
+      console.error('[DictionaryPage] window.electronAPI is not available!');
+      setError('Electron API không khả dụng. Vui lòng khởi động lại ứng dụng.');
+      return;
+    }
+    
+    if (!window.electronAPI.searchDictionary) {
+      console.error('[DictionaryPage] window.electronAPI.searchDictionary is not available!');
+      setError('Tính năng tìm kiếm không khả dụng. Vui lòng kiểm tra cấu hình.');
+      return;
+    }
+    
     setShowSuggestions(false);
     setLoading(true);
     setError('');
@@ -61,25 +108,34 @@ const DictionaryPage: React.FC = () => {
     setAIContext('');
     
     // Save to history
-    saveToHistory(word);
+    saveToHistory(wordToSearch);
     
     try {
-      const response = await window.electronAPI.searchDictionary(word);
+      console.log('[DictionaryPage] Calling window.electronAPI.searchDictionary...');
+      const response = await window.electronAPI.searchDictionary(wordToSearch);
+      console.log('[DictionaryPage] Search response:', response);
       
-      if (response.success && response.data) {
+      if (response && response.success && response.data) {
+        console.log('[DictionaryPage] Search successful, setting result');
         setResult(response.data);
       } else {
-        setError(response.error || 'Word not found');
+        const errorMsg = response?.error || 'Word not found';
+        console.error('[DictionaryPage] Search failed:', errorMsg);
+        setError(errorMsg);
       }
     } catch (err: any) {
-      setError(err.message || 'An error occurred');
+      console.error('[DictionaryPage] Search error:', err);
+      const errorMsg = err?.message || err?.toString() || 'An error occurred';
+      setError(`Lỗi khi tìm kiếm: ${errorMsg}`);
     } finally {
       setLoading(false);
+      console.log('[DictionaryPage] Search completed');
     }
-  };
+  }, [searchWord, saveToHistory]);
 
-  const playAudio = async (audioUrl: string) => {
-    if (!audioUrl) {
+  const playAudio = async (audioUrl: string | null | undefined) => {
+    // Consistent check: empty string, null, or undefined
+    if (!audioUrl || audioUrl.trim() === '') {
       console.warn('[Audio] No audio URL provided');
       return;
     }
@@ -126,16 +182,17 @@ const DictionaryPage: React.FC = () => {
     }
   };
 
-  const handleAITranslate = async () => {
-    if (!result) return;
+  const handleAITranslate = React.useCallback(async () => {
+    if (!result || !propUseAI) return;
     
     setAILoading(true);
     
     try {
+      const contextToUse = propAIContext || aiContext;
       const response = await window.electronAPI.translateWithAI(
         result.word,
         result.definitions,
-        aiContext
+        contextToUse
       );
       
       if (response.success && response.data) {
@@ -146,7 +203,7 @@ const DictionaryPage: React.FC = () => {
     } finally {
       setAILoading(false);
     }
-  };
+  }, [result, propUseAI, propAIContext, aiContext]);
 
   const [selectedDefinition, setSelectedDefinition] = useState<{def: DictionaryDefinition, idx: number} | null>(null);
 
@@ -181,15 +238,62 @@ const DictionaryPage: React.FC = () => {
     }
   }, []);
 
-  // Save search to history
-  const saveToHistory = (word: string) => {
-    const wordLower = word.toLowerCase().trim();
-    if (wordLower.length < 2) return;
-    
-    const updated = [wordLower, ...searchHistory.filter(w => w !== wordLower)].slice(0, 50);
-    setSearchHistory(updated);
-    localStorage.setItem('dictionary_search_history', JSON.stringify(updated));
-  };
+  // Auto-fetch when initialQuery is provided (Instant Lookup)
+  useEffect(() => {
+    if (initialQuery && initialQuery.trim()) {
+      const trimmedQuery = initialQuery.trim();
+      
+      // Only auto-search if the query is different from current searchWord
+      if (trimmedQuery !== searchWord.trim()) {
+        console.log('[DictionaryPage] Auto-fetching for initialQuery:', trimmedQuery);
+        setSearchWord(trimmedQuery);
+        
+        // Auto-search immediately with the new query
+        const timer = setTimeout(() => {
+          handleSearch(undefined, trimmedQuery);
+        }, 200);
+        
+        return () => clearTimeout(timer);
+      }
+    } else if (!initialQuery && searchWord) {
+      // Clear search when initialQuery is cleared
+      console.log('[DictionaryPage] Clearing search');
+      setSearchWord('');
+      setResult(null);
+      setError('');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialQuery, searchWord]); // Only depend on initialQuery and searchWord, handleSearch is stable via useCallback
+
+  // Keep focus on input after mount
+  useEffect(() => {
+    if (inputRef.current) {
+      inputRef.current.focus();
+    }
+  }, []);
+
+  // Sync aiContext from props
+  useEffect(() => {
+    setAIContext(propAIContext);
+  }, [propAIContext]);
+
+  // Auto-translate with AI if useAI is enabled and result is available
+  useEffect(() => {
+    if (result && propUseAI && !aiTranslation && !aiLoading && propAIContext) {
+      // Auto-translate when context is provided
+      const timer = setTimeout(() => {
+        handleAITranslate();
+      }, 300);
+      return () => clearTimeout(timer);
+    }
+  }, [result, propUseAI, aiTranslation, aiLoading, propAIContext, handleAITranslate]);
+
+  // Handle external AI translate trigger
+  useEffect(() => {
+    if (propOnAITranslate && result && propUseAI && !aiLoading) {
+      handleAITranslate();
+    }
+  }, [propOnAITranslate, result, propUseAI, aiLoading, handleAITranslate]);
 
   // Get suggestions (matching Python logic)
   const getSuggestions = (text: string): string[] => {
@@ -359,53 +463,20 @@ const DictionaryPage: React.FC = () => {
 
   return (
     <div className="dictionary-page">
-      <div className="dictionary-header">
-        <h1 className="dictionary-title">📖 Cambridge Dictionary</h1>
-        <p className="dictionary-subtitle">AI-Enhanced English-Vietnamese Dictionary</p>
-      </div>
+      {!result && !loading && (
+        <div className="dictionary-welcome">
+          <h1 className="dictionary-title">📖 Cambridge Dictionary</h1>
+          <p className="dictionary-subtitle">AI-Enhanced English-Vietnamese Dictionary</p>
+          <p className="dictionary-hint">Nhập từ vào thanh tìm kiếm ở trên để bắt đầu</p>
+        </div>
+      )}
 
-      <div className="search-container">
-        <form onSubmit={handleSearch} className="search-form">
-          <div className="search-input-wrapper">
-            <input
-              ref={inputRef}
-              type="text"
-              value={searchWord}
-              onChange={handleInputChange}
-              onKeyDown={handleKeyDown}
-              onFocus={() => {
-                if (suggestions.length > 0) {
-                  setShowSuggestions(true);
-                }
-              }}
-              onBlur={() => {
-                // Delay to allow click on suggestions
-                setTimeout(() => setShowSuggestions(false), 200);
-              }}
-              placeholder="Search for a word..."
-              className="search-input"
-              autoFocus
-            />
-            {showSuggestions && suggestions.length > 0 && (
-              <div ref={suggestionsRef} className="suggestions-dropdown">
-                {suggestions.map((suggestion, idx) => (
-                  <div
-                    key={idx}
-                    className={`suggestion-item ${selectedSuggestionIndex === idx ? 'selected' : ''}`}
-                    onClick={() => handleSuggestionClick(suggestion)}
-                    onMouseEnter={() => setSelectedSuggestionIndex(idx)}
-                  >
-                    {suggestion}
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-          <button type="submit" className="search-button" disabled={loading}>
-            {loading ? '⏳' : '🔍'}
-          </button>
-        </form>
-      </div>
+      {loading && (
+        <div className="dictionary-loading">
+          <div className="loading-spinner">⏳</div>
+          <p>Đang tìm kiếm...</p>
+        </div>
+      )}
 
       {error && (
         <div className="error-message">
@@ -443,8 +514,8 @@ const DictionaryPage: React.FC = () => {
                     console.log('[UI] Playing UK audio:', result.audio_uk);
                     playAudio(result.audio_uk);
                   }}
-                  disabled={!result.audio_uk}
-                  title={result.audio_uk ? `Play UK pronunciation: ${result.audio_uk}` : 'No audio available'}
+                  disabled={!result.audio_uk || result.audio_uk.trim() === ''}
+                  title={result.audio_uk && result.audio_uk.trim() ? `Play UK pronunciation: ${result.audio_uk}` : 'No audio available'}
                 >
                   🔊
                 </button>
@@ -466,8 +537,8 @@ const DictionaryPage: React.FC = () => {
                     console.log('[UI] Playing US audio:', result.audio_us);
                     playAudio(result.audio_us);
                   }}
-                  disabled={!result.audio_us}
-                  title={result.audio_us ? `Play US pronunciation: ${result.audio_us}` : 'No audio available'}
+                  disabled={!result.audio_us || result.audio_us.trim() === ''}
+                  title={result.audio_us && result.audio_us.trim() ? `Play US pronunciation: ${result.audio_us}` : 'No audio available'}
                 >
                   🔊
                 </button>
@@ -494,36 +565,21 @@ const DictionaryPage: React.FC = () => {
             )}
           </div>
 
-          <div className="ai-section">
-            <h3 className="section-title">🤖 AI Translation with Context</h3>
-            <div className="ai-input-group">
-              <input
-                type="text"
-                value={aiContext}
-                onChange={(e) => setAIContext(e.target.value)}
-                placeholder="Enter context (optional)..."
-                className="ai-context-input"
-              />
-              <button
-                className="ai-translate-button"
-                onClick={handleAITranslate}
-                disabled={aiLoading}
-              >
-                {aiLoading ? '⏳ Translating...' : '✨ AI Translate'}
-              </button>
-            </div>
-            
-            {aiTranslation && (
+          {propUseAI && aiTranslation && (
+            <div className="ai-section">
+              <h3 className="section-title">🤖 AI Translation</h3>
               <div className="ai-result">
                 <div className="ai-meaning">
                   <strong>Vietnamese:</strong> {aiTranslation.vi_meaning}
                 </div>
-                <div className="ai-example">
-                  <strong>Example:</strong> {aiTranslation.example_en}
-                </div>
+                {aiTranslation.example_en && (
+                  <div className="ai-example">
+                    <strong>Example:</strong> {aiTranslation.example_en}
+                  </div>
+                )}
               </div>
-            )}
-          </div>
+            </div>
+          )}
 
           <div className="definitions-section">
             <h3 className="section-title">📚 Definitions</h3>

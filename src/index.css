@@ -83,6 +83,17 @@ body::before {
   z-index: 0;
 }
 
+#root {
+  position: relative;
+  z-index: 1;
+  pointer-events: auto;
+}
+
+#root > * {
+  position: relative;
+  z-index: 1;
+}
+
 @keyframes aurora-move {
   0%, 100% {
     transform: translate(0, 0) scale(1);
@@ -1074,9 +1085,9 @@ h2, h3 {
 }
 
 /* Card types */
-.bento-hero {
-  grid-column: span 2;
-  grid-row: span 2;
+.bento-quick-study {
+  grid-column: span 1;
+  grid-row: span 1;
   background: linear-gradient(135deg, 
     rgba(138, 43, 226, 0.15) 0%, 
     rgba(30, 144, 255, 0.1) 100%
@@ -1100,8 +1111,8 @@ h2, h3 {
 }
 
 .bento-heatmap {
-  grid-column: span 4;
-  grid-row: span 2;
+  grid-column: span 2;
+  grid-row: span 1;
   background: linear-gradient(135deg, 
     rgba(0, 255, 127, 0.1) 0%, 
     rgba(0, 191, 255, 0.05) 100%
@@ -1172,13 +1183,16 @@ h2, h3 {
 /* Streak indicator */
 .streak-container {
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 16px;
-  margin-top: auto;
+  justify-content: center;
+  flex: 1;
+  gap: 12px;
+  padding: 20px 0;
 }
 
 .streak-icon {
-  font-size: 64px;
+  font-size: 56px;
   filter: drop-shadow(0 0 20px rgba(255, 69, 0, 0.6));
   animation: flame-flicker 2s ease-in-out infinite;
 }
@@ -1195,12 +1209,15 @@ h2, h3 {
 }
 
 .streak-info {
-  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
 }
 
 .streak-number {
-  font-size: 48px;
-  font-weight: 800;
+  font-size: 56px;
+  font-weight: 900;
   background: linear-gradient(135deg, #ff4500, #ff8c00);
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
@@ -1210,19 +1227,25 @@ h2, h3 {
 }
 
 .streak-label {
-  font-size: 16px;
+  font-size: '14px';
   color: var(--text-tertiary);
-  margin-top: 8px;
+  text-transform: uppercase;
+  letter-spacing: '0.5px';
 }
 
 /* Due Today Card */
 .due-today-container {
-  text-align: center;
-  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  gap: 8px;
+  padding: 20px 0;
 }
 
 .due-today-number {
-  font-size: 72px;
+  font-size: 56px;
   font-weight: 900;
   background: linear-gradient(135deg, #1e90ff, #00ffff);
   -webkit-background-clip: text;
@@ -1230,14 +1253,14 @@ h2, h3 {
   background-clip: text;
   line-height: 1;
   display: block;
-  margin: 20px 0;
-  filter: drop-shadow(0 0 20px rgba(30, 144, 255, 0.4));
 }
 
 .due-today-label {
-  font-size: 18px;
-  color: var(--text-secondary);
-  font-weight: 600;
+  font-size: 13px;
+  color: var(--text-tertiary);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  text-align: center;
 }
 
 /* Card titles */
@@ -1259,6 +1282,89 @@ h2, h3 {
 }
 
 /* Dictionary search inline */
+/* Global Search Bar - Fixed at top */
+.global-search-bar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 2000;
+  padding: 16px 20px;
+  background: rgba(20, 20, 30, 0.85);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border-bottom: 1px solid var(--border-color);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
+  pointer-events: auto;
+}
+
+.global-search-container {
+  max-width: 1200px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.global-search-icon {
+  font-size: 20px;
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+
+.global-search-input {
+  flex: 1;
+  padding: 14px 20px;
+  background: var(--bg-primary);
+  border: 1px solid var(--border-color);
+  border-radius: 16px;
+  color: var(--text-primary);
+  font-size: 16px;
+  font-family: inherit;
+  outline: none;
+  transition: all 0.3s ease;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+.global-search-input:focus {
+  border-color: rgba(138, 43, 226, 0.6);
+  box-shadow: 0 0 0 3px rgba(138, 43, 226, 0.2);
+  background: rgba(20, 20, 30, 0.8);
+}
+
+.global-search-input::placeholder {
+  color: var(--text-tertiary);
+}
+
+.global-search-back-btn {
+  padding: 10px 16px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  color: var(--text-primary);
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.3s ease;
+  white-space: nowrap;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+.global-search-back-btn:hover {
+  background: var(--bg-tertiary);
+  border-color: rgba(138, 43, 226, 0.4);
+  transform: translateY(-2px);
+  box-shadow: 0 4px 12px rgba(138, 43, 226, 0.3);
+}
+
+/* Adjust App container padding to account for global header */
+.App {
+  padding-top: 80px;
+  min-height: 100vh;
+}
+
 .dictionary-inline-search {
   display: flex;
   gap: 12px;

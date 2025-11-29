@@ -54,6 +54,15 @@ interface Window {
       data?: AITranslationResult;
       error?: string;
     }>;
+    translateText: (
+      text: string,
+      useAI: boolean
+    ) => Promise<{
+      success: boolean;
+      data?: string;
+      error?: string;
+    }>;
+    getSuggestions: (text: string) => Promise<string[]>;
   };
 }
 

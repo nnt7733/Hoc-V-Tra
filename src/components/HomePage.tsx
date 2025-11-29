@@ -11,17 +11,14 @@ interface HomePageProps {
   onOpenSettings: () => void;
   onExportBackup: () => void;
   onImportBackup: () => void;
-  onOpenDictionary: () => void;
 }
 
 const HomePage: React.FC<HomePageProps> = ({
   onStartQuickStudy,
-  onOpenDictionary,
   onOpenSettings,
   onViewFolders
 }) => {
   const { state } = useAppContext();
-  const [dictionarySearch, setDictionarySearch] = useState('');
 
   const activeFlashcards = useMemo(
     () => state.flashcards.filter(card => card.status !== 'learned'),
@@ -76,13 +73,6 @@ const HomePage: React.FC<HomePageProps> = ({
   const radius = 82;
   const circumference = 2 * Math.PI * radius;
   const strokeDashoffset = circumference - (progressPercentage / 100) * circumference;
-
-  const handleDictionarySearch = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (dictionarySearch.trim()) {
-      onOpenDictionary();
-    }
-  };
 
   return (
     <div style={{ 
@@ -167,8 +157,8 @@ const HomePage: React.FC<HomePageProps> = ({
       </div>
 
       <div className="bento-grid">
-        {/* Card 1: Quick Study Hero */}
-        <div className="bento-card bento-hero">
+        {/* Card 1: Quick Study (Reduced size) */}
+        <div className="bento-card bento-quick-study">
           <h2 className="bento-card-title">
             <span>⚡</span>
             Quick Study
@@ -180,66 +170,65 @@ const HomePage: React.FC<HomePageProps> = ({
           </p>
           
           {hasCards && (
-            <>
-              <div className="circular-progress">
-                <svg className="circular-progress-ring" width="180" height="180">
-                  <defs>
-                    <linearGradient id="progress-gradient" x1="0%" y1="0%" x2="100%" y2="100%">
-                      <stop offset="0%" stopColor="#8a2be2" />
-                      <stop offset="100%" stopColor="#1e90ff" />
-                    </linearGradient>
-                  </defs>
-                  <circle
-                    className="circular-progress-circle-bg"
-                    cx="90"
-                    cy="90"
-                    r={radius}
-                  />
-                  <circle
-                    className="circular-progress-circle"
-                    cx="90"
-                    cy="90"
-                    r={radius}
-                    strokeDasharray={circumference}
-                    strokeDashoffset={strokeDashoffset}
-                  />
-                </svg>
-                <div className="circular-progress-text">
-                  <span className="circular-progress-value">{progressPercentage}%</span>
-                  <span className="circular-progress-label">Mastered</span>
-                </div>
+            <div style={{ 
+              display: 'flex', 
+              flexDirection: 'column', 
+              alignItems: 'center', 
+              justifyContent: 'center',
+              flex: 1,
+              gap: '16px',
+              padding: '20px 0'
+            }}>
+              <div style={{ 
+                fontSize: '56px', 
+                fontWeight: '900', 
+                background: 'linear-gradient(135deg, #8a2be2, #1e90ff)',
+                WebkitBackgroundClip: 'text',
+                WebkitTextFillColor: 'transparent',
+                backgroundClip: 'text',
+                lineHeight: 1,
+                marginBottom: '4px'
+              }}>
+                {progressPercentage}%
               </div>
-              
+              <div style={{ 
+                fontSize: '13px', 
+                color: 'var(--text-tertiary)', 
+                textTransform: 'uppercase',
+                letterSpacing: '1px',
+                marginBottom: '8px'
+              }}>
+                Mastered
+              </div>
               <button
                 onClick={onStartQuickStudy}
                 style={{
-                  padding: '16px 32px',
+                  padding: '14px 28px',
                   background: 'linear-gradient(135deg, #8a2be2, #1e90ff)',
                   border: 'none',
-                  borderRadius: '16px',
+                  borderRadius: '12px',
                   color: 'white',
-                  fontSize: '18px',
+                  fontSize: '15px',
                   fontWeight: '700',
                   cursor: 'pointer',
                   transition: 'all 0.3s ease',
-                  boxShadow: '0 8px 24px rgba(138, 43, 226, 0.4)',
-                  marginTop: 'auto',
-                  position: 'relative',
-                  zIndex: 10,
-                  pointerEvents: 'auto'
+                  boxShadow: '0 4px 12px rgba(138, 43, 226, 0.4)',
+                  pointerEvents: 'auto',
+                  width: '100%',
+                  maxWidth: '200px'
                 }}
                 onMouseEnter={(e) => {
-                  e.currentTarget.style.transform = 'translateY(-4px)';
-                  e.currentTarget.style.boxShadow = '0 12px 32px rgba(138, 43, 226, 0.6)';
+                  e.currentTarget.style.transform = 'translateY(-2px)';
+                  e.currentTarget.style.boxShadow = '0 6px 16px rgba(138, 43, 226, 0.6)';
                 }}
                 onMouseLeave={(e) => {
                   e.currentTarget.style.transform = 'translateY(0)';
-                  e.currentTarget.style.boxShadow = '0 8px 24px rgba(138, 43, 226, 0.4)';
+                  e.currentTarget.style.boxShadow = '0 4px 12px rgba(138, 43, 226, 0.4)';
                 }}
               >
-                🚀 Start Studying
+                🚀 Start
               </button>
-            </>
+            </div>
           )}
           
           {!hasCards && (
@@ -254,31 +243,7 @@ const HomePage: React.FC<HomePageProps> = ({
           )}
         </div>
 
-        {/* Card 2: Dictionary Search */}
-        <div className="bento-card bento-dictionary">
-          <h2 className="bento-card-title">
-            <span>📖</span>
-            Dictionary
-          </h2>
-          <p className="bento-card-subtitle">
-            Look up words instantly with Cambridge Dictionary + AI
-          </p>
-          
-          <form onSubmit={handleDictionarySearch} className="dictionary-inline-search">
-            <input
-              type="text"
-              className="dictionary-inline-input"
-              placeholder="Search any word..."
-              value={dictionarySearch}
-              onChange={(e) => setDictionarySearch(e.target.value)}
-            />
-            <button type="submit" className="dictionary-inline-btn">
-              🔍
-            </button>
-          </form>
-        </div>
-
-        {/* Card 3: Streak */}
+        {/* Card 2: Streak */}
         <div className="bento-card bento-stat">
           <h2 className="bento-card-title">
             <span>🔥</span>
@@ -294,7 +259,7 @@ const HomePage: React.FC<HomePageProps> = ({
           </div>
         </div>
 
-        {/* Card 4: Due Today */}
+        {/* Card 3: Due Today */}
         <div className="bento-card bento-stat">
           <h2 className="bento-card-title">
             <span>⏰</span>
@@ -307,7 +272,7 @@ const HomePage: React.FC<HomePageProps> = ({
           </div>
         </div>
 
-        {/* Card 5: Activity Heatmap */}
+        {/* Card 4: Activity Heatmap */}
         <div className="bento-card bento-heatmap">
           <h2 className="bento-card-title">
             <span>📊</span>

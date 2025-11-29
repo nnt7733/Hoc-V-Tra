@@ -14,8 +14,10 @@ import SettingsForm from './SettingsForm';
 import HomePage from './HomePage';
 import FoldersManagementPage from './FoldersManagementPage';
 import DictionaryPage from './DictionaryPage';
+import GlobalHeader from './GlobalHeader';
 
 type Page = 'home' | 'folders' | 'set-detail' | 'flashcard-list' | 'dictionary';
+type AppMode = 'study' | 'dictionary';
 
 const FlashcardManager: React.FC = () => {
   const { state, dispatch, storageError, clearStorageError } = useAppContext();
@@ -26,6 +28,14 @@ const FlashcardManager: React.FC = () => {
   const [pendingStudyParams, setPendingStudyParams] = useState<{ mode: 'set' | 'quick'; setId?: string } | null>(null);
   const [learningMode, setLearningMode] = useState<'study' | 'test'>('test');
   const [showFavoritesOnly, setShowFavoritesOnly] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [appMode, setAppMode] = useState<AppMode>('study');
+  const [useAI, setUseAI] = useState(true);
+  const [isTextMode, setIsTextMode] = useState(false);
+  const [aiContext, setAIContext] = useState('');
+  const [textToTranslate, setTextToTranslate] = useState('');
+  const [textTranslationResult, setTextTranslationResult] = useState('');
+  const [textTranslating, setTextTranslating] = useState(false);
   const [sessionResults, setSessionResults] = useState<{
     correctCount: number;
     incorrectCount: number;
@@ -538,6 +548,65 @@ const FlashcardManager: React.FC = () => {
     backupInputRef.current?.click();
   };
 
+  // Mode Toggle Handler
+  const handleModeToggle = (mode: AppMode) => {
+    console.log('[FlashcardManager] Mode toggle called:', mode, 'Current mode:', appMode);
+    setAppMode(mode);
+    if (mode === 'study') {
+      // Reset to home page
+      setCurrentPage('home');
+      console.log('[FlashcardManager] Switched to Study mode, page:', 'home');
+    } else {
+      // Switch to dictionary mode
+      setCurrentPage('dictionary');
+      console.log('[FlashcardManager] Switched to Dictionary mode, page:', 'dictionary');
+    }
+  };
+
+  // Global Search Handler - Instant Lookup
+  const handleGlobalSearch = (query: string) => {
+    const trimmedQuery = query.trim();
+    console.log('[FlashcardManager] Global search called:', trimmedQuery);
+    if (!trimmedQuery) return;
+    
+    setSearchQuery(trimmedQuery);
+    // Auto-switch to dictionary mode when searching
+    if (appMode === 'study') {
+      console.log('[FlashcardManager] Auto-switching to Dictionary mode for search');
+      setAppMode('dictionary');
+      setCurrentPage('dictionary');
+    }
+  };
+
+  // AI Translate Handler - triggers translation in DictionaryPage
+  const handleAITranslate = () => {
+    if (!searchQuery.trim() || !useAI) return;
+    // Trigger will be handled by DictionaryPage via prop change
+  };
+
+  // Text Translation Handler
+  const handleTextTranslate = async () => {
+    if (!textToTranslate.trim()) return;
+    
+    setTextTranslating(true);
+    setTextTranslationResult('');
+    
+    try {
+      const response = await window.electronAPI.translateText(textToTranslate, useAI);
+      
+      if (response.success && response.data) {
+        setTextTranslationResult(response.data);
+      } else {
+        alert('Lỗi dịch: ' + (response.error || 'Unknown error'));
+      }
+    } catch (err: any) {
+      console.error('Text translation error:', err);
+      alert('Lỗi dịch: ' + (err.message || 'Unknown error'));
+    } finally {
+      setTextTranslating(false);
+    }
+  };
+
   const storageBanner = storageError ? (
     <div className="storage-alert" role="alert">
       <div>
@@ -567,6 +636,26 @@ const FlashcardManager: React.FC = () => {
       
     return (
       <>
+        <GlobalHeader
+          mode={appMode}
+          onModeToggle={handleModeToggle}
+          searchQuery={searchQuery}
+          onSearchChange={setSearchQuery}
+          onSearchSubmit={handleGlobalSearch}
+          useAI={useAI}
+          isTextMode={isTextMode}
+          onUseAIToggle={setUseAI}
+          onTextModeToggle={setIsTextMode}
+          aiContext={aiContext}
+          onAIContextChange={setAIContext}
+          onAITranslate={handleAITranslate}
+          aiLoading={false}
+          textToTranslate={textToTranslate}
+          onTextToTranslateChange={setTextToTranslate}
+          onTextTranslate={handleTextTranslate}
+          textTranslationResult={textTranslationResult}
+          textTranslating={textTranslating}
+        />
         {storageBanner}
         {notificationBanner}
         <StudyModeSelector
@@ -585,6 +674,26 @@ const FlashcardManager: React.FC = () => {
   if (showSettings) {
     return (
       <>
+        <GlobalHeader
+          mode={appMode}
+          onModeToggle={handleModeToggle}
+          searchQuery={searchQuery}
+          onSearchChange={setSearchQuery}
+          onSearchSubmit={handleGlobalSearch}
+          useAI={useAI}
+          isTextMode={isTextMode}
+          onUseAIToggle={setUseAI}
+          onTextModeToggle={setIsTextMode}
+          aiContext={aiContext}
+          onAIContextChange={setAIContext}
+          onAITranslate={handleAITranslate}
+          aiLoading={false}
+          textToTranslate={textToTranslate}
+          onTextToTranslateChange={setTextToTranslate}
+          onTextTranslate={handleTextTranslate}
+          textTranslationResult={textTranslationResult}
+          textTranslating={textTranslating}
+        />
         {storageBanner}
         {notificationBanner}
         <SettingsForm onClose={() => setShowSettings(false)} />
@@ -595,6 +704,27 @@ const FlashcardManager: React.FC = () => {
   // Render session summary
   if (showSummary && sessionResults) {
     return (
+      <>
+        <GlobalHeader
+          mode={appMode}
+          onModeToggle={handleModeToggle}
+          searchQuery={searchQuery}
+          onSearchChange={setSearchQuery}
+          onSearchSubmit={handleGlobalSearch}
+          useAI={useAI}
+          isTextMode={isTextMode}
+          onUseAIToggle={setUseAI}
+          onTextModeToggle={setIsTextMode}
+          aiContext={aiContext}
+          onAIContextChange={setAIContext}
+          onAITranslate={handleAITranslate}
+          aiLoading={false}
+          textToTranslate={textToTranslate}
+          onTextToTranslateChange={setTextToTranslate}
+          onTextTranslate={handleTextTranslate}
+          textTranslationResult={textTranslationResult}
+          textTranslating={textTranslating}
+        />
       <div className="container">
         <div className="header">
           <h1>📚 Học Từ Vựng</h1>
@@ -613,6 +743,7 @@ const FlashcardManager: React.FC = () => {
           learningMode={sessionResults.learningMode}
         />
       </div>
+      </>
     );
   }
 
@@ -624,6 +755,26 @@ const FlashcardManager: React.FC = () => {
 
     return (
       <>
+        <GlobalHeader
+          mode={appMode}
+          onModeToggle={handleModeToggle}
+          searchQuery={searchQuery}
+          onSearchChange={setSearchQuery}
+          onSearchSubmit={handleGlobalSearch}
+          useAI={useAI}
+          isTextMode={isTextMode}
+          onUseAIToggle={setUseAI}
+          onTextModeToggle={setIsTextMode}
+          aiContext={aiContext}
+          onAIContextChange={setAIContext}
+          onAITranslate={handleAITranslate}
+          aiLoading={false}
+          textToTranslate={textToTranslate}
+          onTextToTranslateChange={setTextToTranslate}
+          onTextTranslate={handleTextTranslate}
+          textTranslationResult={textTranslationResult}
+          textTranslating={textTranslating}
+        />
         {storageBanner}
         {notificationBanner}
         <StudySession
@@ -640,6 +791,27 @@ const FlashcardManager: React.FC = () => {
   // Render import form (legacy support)
   if (state.showImportForm) {
     return (
+      <>
+        <GlobalHeader
+          mode={appMode}
+          onModeToggle={handleModeToggle}
+          searchQuery={searchQuery}
+          onSearchChange={setSearchQuery}
+          onSearchSubmit={handleGlobalSearch}
+          useAI={useAI}
+          isTextMode={isTextMode}
+          onUseAIToggle={setUseAI}
+          onTextModeToggle={setIsTextMode}
+          aiContext={aiContext}
+          onAIContextChange={setAIContext}
+          onAITranslate={handleAITranslate}
+          aiLoading={false}
+          textToTranslate={textToTranslate}
+          onTextToTranslateChange={setTextToTranslate}
+          onTextTranslate={handleTextTranslate}
+          textTranslationResult={textTranslationResult}
+          textTranslating={textTranslating}
+        />
       <div className="container">
         <div className="header">
           <h1>📚 Học Từ Vựng</h1>
@@ -652,19 +824,41 @@ const FlashcardManager: React.FC = () => {
           onClose={() => dispatch({ type: 'SET_SHOW_IMPORT_FORM', payload: false })}
         />
       </div>
+      </>
     );
   }
 
   // Render flashcard list for a specific set
   if (currentPage === 'flashcard-list' && state.selectedSetId) {
     return (
+      <>
+        <GlobalHeader
+          mode={appMode}
+          onModeToggle={handleModeToggle}
+          searchQuery={searchQuery}
+          onSearchChange={setSearchQuery}
+          onSearchSubmit={handleGlobalSearch}
+          useAI={useAI}
+          isTextMode={isTextMode}
+          onUseAIToggle={setUseAI}
+          onTextModeToggle={setIsTextMode}
+          aiContext={aiContext}
+          onAIContextChange={setAIContext}
+          onAITranslate={handleAITranslate}
+          aiLoading={false}
+          textToTranslate={textToTranslate}
+          onTextToTranslateChange={setTextToTranslate}
+          onTextTranslate={handleTextTranslate}
+          textTranslationResult={textTranslationResult}
+          textTranslating={textTranslating}
+        />
       <div className="container" style={{ position: 'relative' }}>
         {/* Back Button - Top Left */}
         <button
           onClick={() => setCurrentPage('set-detail')}
           style={{
             position: 'fixed',
-            top: '12px',
+              top: '80px',
             left: '12px',
             width: '36px',
             height: '36px',
@@ -708,6 +902,7 @@ const FlashcardManager: React.FC = () => {
           onDeleteAll={handleDeleteAllCards}
         />
       </div>
+      </>
     );
   }
 
@@ -718,6 +913,27 @@ const FlashcardManager: React.FC = () => {
     const favoriteCards = activeCards.filter(c => c.isFavorite);
     
     return (
+      <>
+        <GlobalHeader
+          mode={appMode}
+          onModeToggle={handleModeToggle}
+          searchQuery={searchQuery}
+          onSearchChange={setSearchQuery}
+          onSearchSubmit={handleGlobalSearch}
+          useAI={useAI}
+          isTextMode={isTextMode}
+          onUseAIToggle={setUseAI}
+          onTextModeToggle={setIsTextMode}
+          aiContext={aiContext}
+          onAIContextChange={setAIContext}
+          onAITranslate={handleAITranslate}
+          aiLoading={false}
+          textToTranslate={textToTranslate}
+          onTextToTranslateChange={setTextToTranslate}
+          onTextTranslate={handleTextTranslate}
+          textTranslationResult={textTranslationResult}
+          textTranslating={textTranslating}
+        />
       <div className="container" style={{ position: 'relative' }}>
         {/* Back Button - Top Left */}
         <button
@@ -727,7 +943,7 @@ const FlashcardManager: React.FC = () => {
           }}
           style={{
             position: 'fixed',
-            top: '12px',
+              top: '80px',
             left: '12px',
             width: '36px',
             height: '36px',
@@ -813,6 +1029,7 @@ const FlashcardManager: React.FC = () => {
 
         </div>
       </div>
+      </>
     );
   }
 
@@ -820,6 +1037,26 @@ const FlashcardManager: React.FC = () => {
   if (currentPage === 'folders') {
     return (
       <>
+        <GlobalHeader
+          mode={appMode}
+          onModeToggle={handleModeToggle}
+          searchQuery={searchQuery}
+          onSearchChange={setSearchQuery}
+          onSearchSubmit={handleGlobalSearch}
+          useAI={useAI}
+          isTextMode={isTextMode}
+          onUseAIToggle={setUseAI}
+          onTextModeToggle={setIsTextMode}
+          aiContext={aiContext}
+          onAIContextChange={setAIContext}
+          onAITranslate={handleAITranslate}
+          aiLoading={false}
+          textToTranslate={textToTranslate}
+          onTextToTranslateChange={setTextToTranslate}
+          onTextTranslate={handleTextTranslate}
+          textTranslationResult={textTranslationResult}
+          textTranslating={textTranslating}
+        />
         {storageBanner}
         {notificationBanner}
         <FoldersManagementPage
@@ -831,55 +1068,77 @@ const FlashcardManager: React.FC = () => {
     );
   }
 
-  // Render dictionary page
-  if (currentPage === 'dictionary') {
-    return (
-      <div className="container" style={{ position: 'relative' }}>
-        {/* Back Button - Top Left */}
-        <button
-          onClick={() => setCurrentPage('home')}
-          style={{
-            position: 'fixed',
-            top: '12px',
-            left: '12px',
-            width: '36px',
-            height: '36px',
-            borderRadius: '50%',
-            background: '#2a2a2a',
-            border: '1px solid #3a3a3a',
-            color: 'white',
-            cursor: 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            fontSize: '20px',
-            fontWeight: 'bold',
-            transition: 'all 0.2s ease',
-            boxShadow: '0 2px 8px rgba(0, 0, 0, 0.3)',
-            zIndex: 1000
+  // Render dictionary page - based on appMode
+  if (appMode === 'dictionary') {
+    console.log('[FlashcardManager] Rendering Dictionary page, searchQuery:', searchQuery);
+  return (
+    <>
+        <GlobalHeader
+          mode={appMode}
+          onModeToggle={handleModeToggle}
+          searchQuery={searchQuery}
+          onSearchChange={(value) => {
+            console.log('[FlashcardManager] Search query changed:', value);
+            setSearchQuery(value);
           }}
-          onMouseEnter={(e) => {
-            e.currentTarget.style.background = '#3a3a3a';
-            e.currentTarget.style.boxShadow = '0 4px 12px rgba(0, 0, 0, 0.4)';
-          }}
-          onMouseLeave={(e) => {
-            e.currentTarget.style.background = '#2a2a2a';
-            e.currentTarget.style.boxShadow = '0 2px 8px rgba(0, 0, 0, 0.3)';
-          }}
-          title="Back to Home"
-        >
-          ×
-        </button>
-        {storageBanner}
-        {notificationBanner}
-        <DictionaryPage />
-      </div>
+          onSearchSubmit={handleGlobalSearch}
+          useAI={useAI}
+          isTextMode={isTextMode}
+          onUseAIToggle={setUseAI}
+          onTextModeToggle={setIsTextMode}
+          aiContext={aiContext}
+          onAIContextChange={setAIContext}
+          onAITranslate={handleAITranslate}
+          aiLoading={false}
+          textToTranslate={textToTranslate}
+          onTextToTranslateChange={setTextToTranslate}
+          onTextTranslate={handleTextTranslate}
+          textTranslationResult={textTranslationResult}
+          textTranslating={textTranslating}
+        />
+        <div className="container" style={{ position: 'relative', marginTop: '80px' }}>
+          {storageBanner}
+          {notificationBanner}
+          <DictionaryPage 
+            initialQuery={searchQuery}
+            useAI={useAI}
+            isTextMode={isTextMode}
+            aiContext={aiContext}
+            onAITranslate={handleAITranslate}
+          />
+        </div>
+      </>
     );
   }
 
-  // Render home page
+  // Render home page (Study mode)
+  console.log('[FlashcardManager] Rendering Study mode (HomePage), appMode:', appMode);
   return (
     <>
+      <GlobalHeader
+        mode={appMode}
+        onModeToggle={handleModeToggle}
+        searchQuery={searchQuery}
+        onSearchChange={(value) => {
+          console.log('[FlashcardManager] Search query changed:', value);
+          setSearchQuery(value);
+        }}
+        onSearchSubmit={handleGlobalSearch}
+        useAI={useAI}
+        isTextMode={isTextMode}
+        onUseAIToggle={setUseAI}
+        onTextModeToggle={setIsTextMode}
+        aiContext={aiContext}
+        onAIContextChange={setAIContext}
+        onAITranslate={handleAITranslate}
+        aiLoading={false}
+        textToTranslate={textToTranslate}
+        onTextToTranslateChange={setTextToTranslate}
+        onTextTranslate={handleTextTranslate}
+        textTranslationResult={textTranslationResult}
+        textTranslating={textTranslating}
+      />
+      <div style={{ marginTop: '80px' }}>
       {storageBanner}
       {notificationBanner}
       <HomePage
@@ -890,8 +1149,8 @@ const FlashcardManager: React.FC = () => {
         onOpenSettings={() => setShowSettings(true)}
         onExportBackup={handleExportBackup}
         onImportBackup={handleImportBackup}
-        onOpenDictionary={() => setCurrentPage('dictionary')}
       />
+      </div>
       <input
         type="file"
         accept="application/json"
